@@ -1,0 +1,30 @@
+// android/app/build.gradle (Reference Gradle Snippet for Capacitor + Google AdMob SDK)
+android {
+    defaultConfig {
+        applicationId "com.nepalibiblequiz.pro"
+        minSdkVersion 24
+        targetSdkVersion 35
+        manifestPlaceholders = [
+            // Official Google Mobile Ads Test App ID in debug/dev; swap via gradle property in release
+            admobAppId: project.findProperty("ADMOB_APP_ID") ?: "ca-app-pub-3940256099942544~3347511713"
+        ]
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    // Official Google Mobile Ads SDK & User Messaging Platform (UMP)
+    implementation 'com.google.android.gms:play-services-ads:23.6.0'
+    implementation 'com.google.android.ump:user-messaging-platform:3.1.0'
+}
+
+// Copy android-native-config/google-services.json -> android/app/google-services.json
+// and ensure the Google Services plugin is applied in android/app/build.gradle:
+// apply plugin: 'com.google.gms.google-services'

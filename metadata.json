@@ -1,0 +1,6 @@
+{
+  "name": "Nepali Bible Quiz App",
+  "description": "Professional Nepali Bible Quiz application covering all 66 books with separate VIQ & DQ categories, Direct/Indirect reading modes, offline downloads, secure Admin CMS, and AI Bible Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

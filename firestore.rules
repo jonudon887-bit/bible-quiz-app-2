@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBookId(bookId) {
+      return bookId is string && bookId.size() >= 2 && bookId.size() <= 64 && bookId.matches('^[a-z0-9_]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId && request.auth.token.email_verified == true;
+    }
+
+    function isValidConversation(data, userId, conversationId) {
+      return data.keys().hasAll([
+          'conversationId',
+          'ownerId',
+          'title',
+          'bookId',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'conversationId',
+          'ownerId',
+          'title',
+          'bookId',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.conversationId is string
+        && data.conversationId == conversationId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.bookId is string
+        && data.bookId.size() <= 64
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 1000
+        && data.lastMessagePreview is string
+        && data.lastMessagePreview.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, messageId) {
+      return data.keys().hasAll([
+          'messageId',
+          'ownerId',
+          'role',
+          'content',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId',
+          'ownerId',
+          'role',
+          'content',
+          'provider',
+          'model',
+          'createdAt'
+        ])
+        && data.messageId is string
+        && data.messageId == messageId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 16000
+        && (!('provider' in data) || (data.provider is string && data.provider.size() <= 32))
+        && (!('model' in data) || (data.model is string && data.model.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUnlockedBook(data, userId, bookId) {
+      return data.keys().hasAll([
+          'bookId',
+          'ownerId',
+          'unlockMethod',
+          'rewardVerificationId',
+          'adUnitId',
+          'rewardItem',
+          'rewardAmount',
+          'ssvVerified',
+          'unlockedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookId',
+          'ownerId',
+          'unlockMethod',
+          'rewardVerificationId',
+          'adUnitId',
+          'rewardItem',
+          'rewardAmount',
+          'ssvVerified',
+          'unlockedAt'
+        ])
+        && data.bookId is string
+        && data.bookId == bookId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.unlockMethod in ['free_default', 'admob_rewarded', 'admin_free']
+        && data.rewardVerificationId is string
+        && data.rewardVerificationId.size() >= 4
+        && data.rewardVerificationId.size() <= 128
+        && data.adUnitId is string
+        && data.adUnitId.size() <= 64
+        && data.rewardItem is string
+        && data.rewardItem.size() <= 64
+        && data.rewardAmount is int
+        && data.rewardAmount >= 0
+        && data.rewardAmount <= 10000
+        && data.ssvVerified is bool
+        && data.unlockedAt is timestamp;
+    }
+
+    function isValidDownloadedBook(data, userId, bookId) {
+      return data.keys().hasAll([
+          'bookId',
+          'ownerId',
+          'contentVersion',
+          'fileChecksum',
+          'downloadedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookId',
+          'ownerId',
+          'contentVersion',
+          'fileChecksum',
+          'downloadedAt',
+          'updatedAt'
+        ])
+        && data.bookId is string
+        && data.bookId == bookId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.contentVersion is int
+        && data.contentVersion >= 1
+        && data.contentVersion <= 100000
+        && data.fileChecksum is string
+        && data.fileChecksum.size() >= 4
+        && data.fileChecksum.size() <= 128
+        && data.downloadedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private user-scoped Bible AI conversations
+    match /users/{userId}/conversations/{conversationId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(conversationId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(conversationId)
+        && isValidConversation(incoming(), userId, conversationId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(conversationId)
+        && isValidConversation(incoming(), userId, conversationId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().conversationId == existing().conversationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'bookId',
+          'messageCount',
+          'lastMessagePreview',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(conversationId);
+
+      // Messages subcollection gated by parent conversation ownership
+      match /messages/{messageId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && get(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId)).data.ownerId == request.auth.uid;
+
+        allow list: if isVerifiedOwner(userId)
+          && isValidId(conversationId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(conversationId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId, messageId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(conversationId)
+          && isValidId(messageId);
+      }
+    }
+
+    // Private user-scoped Bible book unlock records (earned via AdMob rewarded callback or free Genesis)
+    match /users/{userId}/unlockedBooks/{bookId} {
+      allow get: if isVerifiedOwner(userId) && isValidBookId(bookId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidBookId(bookId)
+        && isValidUnlockedBook(incoming(), userId, bookId)
+        && incoming().unlockedAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Private user-scoped Bible book offline download records
+    match /users/{userId}/downloadedBooks/{bookId} {
+      allow get: if isVerifiedOwner(userId) && isValidBookId(bookId);
+      allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidBookId(bookId)
+        && isValidDownloadedBook(incoming(), userId, bookId)
+        && incoming().downloadedAt == request.time
+        && incoming().updatedAt == request.time
+        && (bookId == 'genesis' || exists(/databases/$(database)/documents/users/$(userId)/unlockedBooks/$(bookId)));
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidBookId(bookId)
+        && isValidDownloadedBook(incoming(), userId, bookId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().bookId == existing().bookId
+        && incoming().downloadedAt == existing().downloadedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'contentVersion',
+          'fileChecksum',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidBookId(bookId);
+    }
+  }
+}

@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "Conversation": {
+      "title": "Bible AI Conversation",
+      "description": "A private user-owned Bible study conversation thread stored in Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "Unique conversation document identifier.",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the conversation owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short conversation title derived from the user's first question.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Optional Bible book identifier context.",
+          "maxLength": 64
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of messages in this conversation."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the latest message.",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the conversation was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the conversation was last updated."
+        }
+      },
+      "required": [
+        "conversationId",
+        "ownerId",
+        "title",
+        "bookId",
+        "messageCount",
+        "lastMessagePreview",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "Bible AI Chat Message",
+      "description": "An individual user prompt or AI assistant reply within a private conversation.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Unique message identifier.",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the message owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Sender role.",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "description": "Message text content.",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "provider": {
+          "type": "string",
+          "description": "AI provider identifier used for assistant replies.",
+          "maxLength": 32
+        },
+        "model": {
+          "type": "string",
+          "description": "AI model name used for assistant replies.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        }
+      },
+      "required": [
+        "messageId",
+        "ownerId",
+        "role",
+        "content",
+        "createdAt"
+      ]
+    },
+    "UnlockedBookRecord": {
+      "title": "Unlocked Bible Book Record",
+      "description": "Permanent record of a user's Bible book unlock via rewarded advertisement verification or free access.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "string",
+          "description": "Canonical Bible book identifier (e.g., genesis, exodus, revelation).",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who unlocked the book.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unlockMethod": {
+          "type": "string",
+          "description": "How this book was unlocked.",
+          "enum": ["free_default", "admob_rewarded", "admin_free"]
+        },
+        "rewardVerificationId": {
+          "type": "string",
+          "description": "Non-identifying AdMob server challenge / SSV verification token ID.",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "adUnitId": {
+          "type": "string",
+          "description": "AdMob rewarded ad unit identifier used for the unlock.",
+          "maxLength": 64
+        },
+        "rewardItem": {
+          "type": "string",
+          "description": "Reward item type reported by AdMob SDK.",
+          "maxLength": 64
+        },
+        "rewardAmount": {
+          "type": "integer",
+          "description": "Reward amount granted by AdMob SDK."
+        },
+        "ssvVerified": {
+          "type": "boolean",
+          "description": "Whether Google AdMob Server-Side Verification signature confirmed this unlock."
+        },
+        "unlockedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the book was unlocked."
+        }
+      },
+      "required": [
+        "bookId",
+        "ownerId",
+        "unlockMethod",
+        "rewardVerificationId",
+        "adUnitId",
+        "rewardItem",
+        "rewardAmount",
+        "ssvVerified",
+        "unlockedAt"
+      ]
+    },
+    "DownloadedBookRecord": {
+      "title": "Downloaded Bible Book Record",
+      "description": "Offline download sync record for a user's downloaded Bible book.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "string",
+          "description": "Canonical Bible book identifier.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the book owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contentVersion": {
+          "type": "integer",
+          "description": "Downloaded book content version."
+        },
+        "fileChecksum": {
+          "type": "string",
+          "description": "SHA-256 content checksum.",
+          "minLength": 4,
+          "maxLength": 128
+        },
+        "downloadedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the book was first downloaded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest local download sync."
+        }
+      },
+      "required": [
+        "bookId",
+        "ownerId",
+        "contentVersion",
+        "fileChecksum",
+        "downloadedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": {
+        "$ref": "#/entities/Conversation"
+      },
+      "description": "Private Bible AI conversation threads scoped strictly to the authenticated user."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Individual messages inside a user's private Bible AI conversation."
+    },
+    "/users/{userId}/unlockedBooks/{bookId}": {
+      "schema": {
+        "$ref": "#/entities/UnlockedBookRecord"
+      },
+      "description": "Private user-scoped Bible book unlock records verified after rewarded ad completion."
+    },
+    "/users/{userId}/downloadedBooks/{bookId}": {
+      "schema": {
+        "$ref": "#/entities/DownloadedBookRecord"
+      },
+      "description": "Private user-scoped offline Bible book download status records."
+    }
+  }
+}
