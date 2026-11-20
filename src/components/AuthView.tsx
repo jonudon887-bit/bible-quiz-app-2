@@ -5,7 +5,6 @@ import {
   EyeOff,
   KeyRound,
   LogOut,
-  Shield,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -13,7 +12,7 @@ import {
 import type { UserAccount } from '../types.ts';
 import { apiRequest, setSessionToken } from '../utils/api.ts';
 
-export type AuthTab = 'user_signin' | 'user_register' | 'otp_signin' | 'forgot_password' | 'admin_signin';
+export type AuthTab = 'user_signin' | 'user_register' | 'forgot_password';
 
 interface AuthViewProps {
   user: UserAccount | null;
@@ -41,14 +40,18 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [totpCode, setTotpCode] = useState('');
-  const [needs2faInput, setNeeds2faInput] = useState(false);
+
+  // Mandatory Email OTP state
+  const [needsOtpVerify, setNeedsOtpVerify] = useState(false);
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [demoOtpNotice, setDemoOtpNotice] = useState('');
 
   useEffect(() => {
     if (!user) {
       setTab(initialTab);
-      setNeeds2faInput(false);
-      setTotpCode('');
+      setNeedsOtpVerify(false);
+      setOtpCodeInput('');
+      setDemoOtpNotice('');
       setError('');
       setSuccessMsg('');
     }
@@ -59,11 +62,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [resetCode, setResetCode] = useState('');
   const [demoCodeNotice, setDemoCodeNotice] = useState('');
   const [newPassword, setNewPassword] = useState('');
-
-  // OTP Sign In / Sign Up state
-  const [otpStep, setOtpStep] = useState<'request' | 'verify'>('request');
-  const [otpCodeInput, setOtpCodeInput] = useState('');
-  const [demoOtpNotice, setDemoOtpNotice] = useState('');
 
   // 2FA Setup state for Admin
   const [setup2faData, setSetup2faData] = useState<{
@@ -82,26 +80,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await apiRequest<{
-        user?: UserAccount;
-        requiresTwoFactor?: boolean;
-        twoFactorVerified?: boolean;
-        sessionToken?: string;
-        message?: string;
-      }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email,
-          password,
-          totpCode: needs2faInput ? totpCode : undefined,
-        }),
-      });
-      if (res.requiresTwoFactor) {
-        setNeeds2faInput(true);
-        setSuccessMsg(res.message || 'Enter your 6-digit 2FA verification code.');
-      } else if (res.user) {
-        setSessionToken(res.sessionToken);
-        onAuthSuccess(res.user, Boolean(res.twoFactorVerified ?? true));
+      if (!needsOtpVerify) {
+        const res = await apiRequest<{
+          requiresOtp?: boolean;
+          email?: string;
+          message?: string;
+          demoOtpCode?: string;
+        }>('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({ email, password }),
+        });
+        if (res.requiresOtp) {
+          setNeedsOtpVerify(true);
+          setSuccessMsg(res.message || 'OTP verification code sent to your email.');
+          if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
+        }
+      } else {
+        const res = await apiRequest<{
+          user: UserAccount;
+          sessionToken?: string;
+        }>('/api/auth/otp/verify', {
+          method: 'POST',
+          body: JSON.stringify({ email, otp: otpCodeInput }),
+        });
+        if (res.sessionToken) setSessionToken(res.sessionToken);
+        if (res.user) {
+          onAuthSuccess(res.user, true);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
@@ -115,72 +120,36 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await apiRequest<{ user: UserAccount; sessionToken?: string }>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({ name, email, password }),
-      });
-      setSessionToken(res.sessionToken);
-      onAuthSuccess(res.user, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAdminBootstrap = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{
-        user: UserAccount;
-        totpSecret: string;
-        otpauthUri: string;
-        currentCodeHint: string;
-        sessionToken?: string;
-      }>('/api/auth/admin/bootstrap', {
-        method: 'POST',
-        body: JSON.stringify({ name: name || 'Primary Administrator', email, password }),
-      });
-      setSessionToken(res.sessionToken);
-      setSetup2faData({
-        totpSecret: res.totpSecret,
-        otpauthUri: res.otpauthUri,
-        currentCodeHint: res.currentCodeHint,
-      });
-      onAuthSuccess(res.user, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Admin setup failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAdminLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{
-        user?: UserAccount;
-        requiresTwoFactor?: boolean;
-        twoFactorVerified?: boolean;
-        sessionToken?: string;
-        message?: string;
-      }>('/api/auth/admin/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password, totpCode: needs2faInput ? totpCode : undefined }),
-      });
-      if (res.requiresTwoFactor) {
-        setNeeds2faInput(true);
-        setSuccessMsg(res.message || 'Enter your 6-digit 2FA verification code.');
-      } else if (res.user) {
-        setSessionToken(res.sessionToken);
-        onAuthSuccess(res.user, Boolean(res.twoFactorVerified));
+      if (!needsOtpVerify) {
+        const res = await apiRequest<{
+          requiresOtp?: boolean;
+          email?: string;
+          message?: string;
+          demoOtpCode?: string;
+        }>('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({ name, email, password }),
+        });
+        if (res.requiresOtp) {
+          setNeedsOtpVerify(true);
+          setSuccessMsg(res.message || 'OTP verification code sent to your email.');
+          if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
+        }
+      } else {
+        const res = await apiRequest<{
+          user: UserAccount;
+          sessionToken?: string;
+        }>('/api/auth/otp/verify', {
+          method: 'POST',
+          body: JSON.stringify({ email, otp: otpCodeInput }),
+        });
+        if (res.sessionToken) setSessionToken(res.sessionToken);
+        if (res.user) {
+          onAuthSuccess(res.user, true);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Admin sign in failed.');
+      setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
       setLoading(false);
     }
@@ -254,44 +223,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setResetStep('request');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Password reset failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRequestOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccessMsg('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ message: string; demoOtpCode?: string }>('/api/auth/otp/request', {
-        method: 'POST',
-        body: JSON.stringify({ email, name }),
-      });
-      setSuccessMsg(res.message);
-      if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
-      setOtpStep('verify');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to request OTP code.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ user: UserAccount; sessionToken?: string }>('/api/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ email, otp: otpCodeInput }),
-      });
-      setSessionToken(res.sessionToken);
-      onAuthSuccess(res.user, true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'OTP verification failed.');
     } finally {
       setLoading(false);
     }
@@ -437,16 +368,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
           Nepali Bible Quiz App
         </h1>
         <p className="text-sm text-stone-600 dark:text-slate-400">
-          Sign in to sync bookmarks, submit question requests, or manage content.
+          Sign in or register with mandatory email OTP verification.
         </p>
       </div>
 
       {/* Mode Switcher */}
-      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-slate-800">
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-slate-800">
         <button
           type="button"
           onClick={() => {
             setTab('user_signin');
+            setNeedsOtpVerify(false);
             setError('');
             setSuccessMsg('');
           }}
@@ -462,6 +394,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           type="button"
           onClick={() => {
             setTab('user_register');
+            setNeedsOtpVerify(false);
             setError('');
             setSuccessMsg('');
           }}
@@ -472,37 +405,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
           }`}
         >
           Register
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTab('otp_signin');
-            setOtpStep('request');
-            setError('');
-            setSuccessMsg('');
-          }}
-          className={`min-h-[38px] rounded-lg text-xs font-medium transition-colors ${
-            tab === 'otp_signin'
-              ? 'bg-white dark:bg-slate-900 text-stone-900 dark:text-slate-100 shadow-xs'
-              : 'text-stone-600 dark:text-slate-400'
-          }`}
-        >
-          OTP Login
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTab('admin_signin');
-            setError('');
-            setSuccessMsg('');
-          }}
-          className={`min-h-[38px] rounded-lg text-xs font-medium transition-colors ${
-            tab === 'admin_signin'
-              ? 'bg-white dark:bg-slate-900 text-stone-900 dark:text-slate-100 shadow-xs'
-              : 'text-stone-600 dark:text-slate-400'
-          }`}
-        >
-          Admin Login
         </button>
       </div>
 
@@ -520,223 +422,212 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
         {tab === 'user_signin' && (
           <form onSubmit={handleUserSignIn} className="space-y-4">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Email Address</span>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Password</span>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
+            {!needsOtpVerify ? (
+              <>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Email Address</span>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
+                  />
+                </label>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Password</span>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-500"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </label>
+
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTab('forgot_password')}
+                    className="text-amber-700 dark:text-amber-400 hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                  {registrationEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setTab('user_register')}
+                      className="text-stone-600 dark:text-slate-300 hover:underline"
+                    >
+                      Create Account
+                    </button>
+                  )}
+                </div>
+
                 <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-500"
-                  aria-label="Toggle password visibility"
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {loading ? 'Sending OTP...' : 'Send OTP & Sign In'}
                 </button>
+              </>
+            ) : (
+              <div className="space-y-4">
+                <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
+                  Enter 6-Digit Email OTP
+                </div>
+                {demoOtpNotice && (
+                  <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular text-amber-900 dark:text-amber-300">
+                    OTP Code for {email}: <strong className="text-sm">{demoOtpNotice}</strong>
+                  </div>
+                )}
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit OTP</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={6}
+                    value={otpCodeInput}
+                    onChange={(e) => setOtpCodeInput(e.target.value)}
+                    placeholder="123456"
+                    className="w-full min-h-[44px] px-3.5 py-3 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-center font-mono-tabular text-lg tracking-widest"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNeedsOtpVerify(false)}
+                    className="text-xs text-stone-500 hover:underline"
+                  >
+                    Back to Sign In
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                  >
+                    {loading ? 'Verifying...' : 'Verify OTP & Sign In'}
+                  </button>
+                </div>
               </div>
-            </label>
-
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={() => setTab('forgot_password')}
-                className="text-amber-700 dark:text-amber-400 hover:underline"
-              >
-                Forgot Password?
-              </button>
-              {registrationEnabled && (
-                <button
-                  type="button"
-                  onClick={() => setTab('user_register')}
-                  className="text-stone-600 dark:text-slate-300 hover:underline"
-                >
-                  Create Account
-                </button>
-              )}
-            </div>
-
-            {needs2faInput && (
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
-                  Admin 2FA Verification Code (6 digits)
-                </span>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="000000"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-mono-tabular"
-                />
-              </label>
             )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
-            >
-              {loading ? 'Signing In...' : needs2faInput ? 'Verify 2FA & Sign In' : 'Sign In'}
-            </button>
           </form>
         )}
 
         {tab === 'user_register' && (
           registrationEnabled ? (
             <form onSubmit={handleUserRegister} className="space-y-4">
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Full Name</span>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your name"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Email Address</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Password (min 6 chars)</span>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                  />
+              {!needsOtpVerify ? (
+                <>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Full Name</span>
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Your name"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Email Address</span>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
+                    />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Password (min 6 chars)</span>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-500"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </label>
                   <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-500"
-                    aria-label="Toggle password visibility"
+                    type="submit"
+                    disabled={loading}
+                    className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <UserPlus className="w-4 h-4" />
+                    <span>{loading ? 'Sending OTP...' : 'Send OTP & Register'}</span>
                   </button>
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
+                    Enter 6-Digit Email OTP
+                  </div>
+                  {demoOtpNotice && (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular text-amber-900 dark:text-amber-300">
+                      OTP Code for {email}: <strong className="text-sm">{demoOtpNotice}</strong>
+                    </div>
+                  )}
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit OTP</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={otpCodeInput}
+                      onChange={(e) => setOtpCodeInput(e.target.value)}
+                      placeholder="123456"
+                      className="w-full min-h-[44px] px-3.5 py-3 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-center font-mono-tabular text-lg tracking-widest"
+                    />
+                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNeedsOtpVerify(false)}
+                      className="text-xs text-stone-500 hover:underline"
+                    >
+                      Back to Register
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                    >
+                      {loading ? 'Verifying...' : 'Verify OTP & Complete Registration'}
+                    </button>
+                  </div>
                 </div>
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>{loading ? 'Creating Account...' : 'Create Member Account'}</span>
-              </button>
+              )}
             </form>
           ) : (
             <div className="text-sm text-stone-600 dark:text-slate-300 py-4 text-center">
               Public registration is currently disabled by the administrator.
             </div>
-          )
-        )}
-
-        {tab === 'otp_signin' && (
-          otpStep === 'request' ? (
-            <form onSubmit={handleRequestOtp} className="space-y-4">
-              <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
-                Sign In or Sign Up with Email OTP
-              </div>
-              <p className="text-xs text-stone-600 dark:text-slate-400">
-                Enter your email address. We will generate a 6-digit verification code for instant sign in or sign up.
-              </p>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Full Name (optional for new accounts)</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your Name"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Email Address</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
-              >
-                {loading ? 'Sending OTP...' : 'Send OTP Verification Code'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
-                Enter 6-Digit OTP Code
-              </div>
-              {demoOtpNotice && (
-                <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular text-amber-900 dark:text-amber-300">
-                  Demo OTP Code for {email}: <strong className="text-sm">{demoOtpNotice}</strong>
-                </div>
-              )}
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit OTP</span>
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={otpCodeInput}
-                  onChange={(e) => setOtpCodeInput(e.target.value)}
-                  placeholder="123456"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-mono-tabular tracking-widest text-center text-lg"
-                />
-              </label>
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOtpStep('request')}
-                  className="text-xs text-stone-500 hover:underline"
-                >
-                  Change Email
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
-                >
-                  {loading ? 'Verifying...' : 'Verify & Sign In'}
-                </button>
-              </div>
-            </form>
           )
         )}
 
@@ -798,122 +689,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 className="w-full min-h-[44px] rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
               >
                 Update Password
-              </button>
-            </form>
-          )
-        )}
-
-        {tab === 'admin_signin' && (
-          !hasConfiguredAdmin ? (
-            <form onSubmit={handleAdminBootstrap} className="space-y-4">
-              <div className="flex items-start gap-2.5 text-xs text-stone-600 dark:text-slate-300 bg-stone-100 dark:bg-slate-800 p-3 rounded-lg">
-                <Shield className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  First-time Administrator Setup: Create the primary administrator credentials and configure 2FA. Public member registration can never create admin accounts.
-                </span>
-              </div>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Admin Name</span>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Primary Administrator"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Admin Email</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@nepalibiblequiz.org"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Admin Password (min 8 chars)</span>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full min-h-[44px] rounded-lg bg-stone-900 dark:bg-amber-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
-              >
-                <KeyRound className="w-4 h-4" />
-                <span>Initialize Primary Administrator</span>
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleAdminLogin} className="space-y-4">
-              <div className="flex items-center gap-2 text-xs text-stone-600 dark:text-slate-300">
-                <ShieldCheck className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-                <span>Server-verified RBAC &amp; Rate-Limited Admin Portal</span>
-              </div>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Admin Email</span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-stone-700 dark:text-slate-300">Password</span>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-500"
-                    aria-label="Toggle password visibility"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </label>
-
-              {needs2faInput && (
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
-                    2FA Verification Code (6 digits)
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={6}
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder="000000"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-mono-tabular"
-                  />
-                </label>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full min-h-[44px] rounded-lg bg-stone-900 dark:bg-amber-700 text-white text-sm font-semibold"
-              >
-                {loading ? 'Verifying...' : needs2faInput ? 'Verify 2FA & Sign In' : 'Admin Sign In'}
               </button>
             </form>
           )

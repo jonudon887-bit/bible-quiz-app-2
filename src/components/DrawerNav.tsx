@@ -66,7 +66,8 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
     { id: 'downloads', label: 'Downloaded Books', icon: <Download className="w-4 h-4" /> },
     { id: 'bookmarks', label: 'Bookmarks', icon: <Bookmark className="w-4 h-4" /> },
     { id: 'history', label: 'Reading History', icon: <History className="w-4 h-4" /> },
-    { id: 'holl-bible', label: 'Holl Bible Requests', icon: <BookOpen className="w-4 h-4 text-amber-700" /> },
+    { id: 'holl-bible', label: 'Whole Bible (HBQ)', icon: <BookOpen className="w-4 h-4 text-amber-700" /> },
+    { id: 'request-question', label: 'Submit Question Request', icon: <MessageSquarePlus className="w-4 h-4 text-emerald-700" /> },
     { id: 'ai-assistant', label: 'Jonu AI Assistant', icon: <Sparkles className="w-4 h-4 text-cyan-600" /> },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
   ];

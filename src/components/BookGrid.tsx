@@ -16,11 +16,13 @@ interface BookGridProps {
   downloadedBookIds: Set<string>;
   unlockedBookIds: Set<string>;
   history?: ReadingHistoryItem[];
+  hbqTotalCount?: number;
   isOnline: boolean;
   showHero?: boolean;
   onSelectBook: (book: BibleBook) => void;
   onOpenAiAssistant: () => void;
   onOpenSearch: () => void;
+  onOpenHbq?: () => void;
 }
 
 export const BookGrid: React.FC<BookGridProps> = ({
@@ -29,11 +31,13 @@ export const BookGrid: React.FC<BookGridProps> = ({
   downloadedBookIds,
   unlockedBookIds,
   history = [],
+  hbqTotalCount = 0,
   isOnline,
   showHero = true,
   onSelectBook,
   onOpenAiAssistant,
   onOpenSearch,
+  onOpenHbq,
 }) => {
   const [filterText, setFilterText] = useState('');
   const [testamentFilter, setTestamentFilter] = useState<'ALL' | 'OT' | 'NT'>('ALL');
@@ -78,7 +82,8 @@ export const BookGrid: React.FC<BookGridProps> = ({
     const isUnlocked = book.is_free || book.unlocked || unlockedBookIds.has(book.book_id);
     const viqCount = book.published_viq_count ?? 0;
     const dqCount = book.published_dq_count ?? 0;
-    const totalCount = viqCount + dqCount;
+    const hbqCount = book.published_hbq_count ?? 0;
+    const totalCount = viqCount + dqCount + hbqCount;
 
     const totalChapters = getBookChapterCount(book.book_id);
     const historyEntry = historyMap.get(book.book_id);
@@ -229,6 +234,16 @@ export const BookGrid: React.FC<BookGridProps> = ({
                   <Search className="w-4 h-4 shrink-0" />
                   <span>Search</span>
                 </button>
+
+                {onOpenHbq && (
+                  <button
+                    type="button"
+                    onClick={onOpenHbq}
+                    className="min-h-[44px] px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Whole Bible (HBQ · {hbqTotalCount})</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

@@ -106,6 +106,7 @@ export default function App() {
   );
 
   const [books, setBooks] = useState<BibleBook[]>(INITIAL_BIBLE_BOOKS);
+  const [hbqTotalPublished, setHbqTotalPublished] = useState<number>(0);
   const [illustrations, setIllustrations] =
     useState<BibleIllustration[]>(BUILTIN_ILLUSTRATIONS);
   const [adSettings, setAdSettings] = useState<AdSettings>(DEFAULT_AD_SETTINGS);
@@ -140,31 +141,63 @@ export default function App() {
     category?: QuestionCategory;
   }>({ book: null });
 
-  const [logoTapCount, setLogoTapCount] = useState(0);
-  const [lastLogoTapTime, setLastLogoTapTime] = useState(0);
   const [showVerifyAdminModal, setShowVerifyAdminModal] = useState(false);
+  const [longPressProgress, setLongPressProgress] = useState(0);
+  const [isLongPressing, setIsLongPressing] = useState(false);
+  const longPressIntervalRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<number>(0);
+
+  const handleLogoPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    setIsLongPressing(true);
+    setLongPressProgress(0);
+    longPressStartRef.current = Date.now();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    if (longPressIntervalRef.current) {
+      clearInterval(longPressIntervalRef.current);
+    }
+
+    longPressIntervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - longPressStartRef.current;
+      const pct = Math.min(100, (elapsed / 7000) * 100);
+      setLongPressProgress(pct);
+      if (elapsed >= 7000) {
+        if (longPressIntervalRef.current) {
+          clearInterval(longPressIntervalRef.current);
+          longPressIntervalRef.current = null;
+        }
+        setIsLongPressing(false);
+        setLongPressProgress(0);
+        setShowVerifyAdminModal(true);
+      }
+    }, 40);
+  };
+
+  const handleLogoPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (longPressIntervalRef.current) {
+      clearInterval(longPressIntervalRef.current);
+      longPressIntervalRef.current = null;
+    }
+    setIsLongPressing(false);
+    setLongPressProgress(0);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
 
   const handleLogoClick = () => {
-    const now = Date.now();
     const boundAdmin = localStorage.getItem('nbq_bound_admin_email');
-    if (boundAdmin && user?.role === 'admin') {
+    if ((boundAdmin && user?.role === 'admin') || isAuthenticatedAdmin) {
       setRoute('admin');
-      return;
-    }
-    if (now - lastLogoTapTime > 3000) {
-      setLogoTapCount(1);
-      setLastLogoTapTime(now);
-      setRoute('home');
     } else {
-      const next = logoTapCount + 1;
-      setLogoTapCount(next);
-      setLastLogoTapTime(now);
-      if (next >= 7) {
-        setLogoTapCount(0);
-        setShowVerifyAdminModal(true);
-      } else {
-        setRoute('home');
-      }
+      setRoute('home');
     }
   };
 
@@ -205,6 +238,7 @@ export default function App() {
         }>('/api/auth/me'),
         apiRequest<{
           books: BibleBook[];
+          hbqTotalPublished?: number;
           illustrations: BibleIllustration[];
           adSettings: AdSettings;
           appSettings: AppSettings;
@@ -235,6 +269,9 @@ export default function App() {
       }
 
       setBooks(bootRes.books);
+      if (typeof bootRes.hbqTotalPublished === 'number') {
+        setHbqTotalPublished(bootRes.hbqTotalPublished);
+      }
       setIllustrations(bootRes.illustrations);
       setAdSettings(bootRes.adSettings);
       setAppSettings(bootRes.appSettings);
@@ -264,6 +301,7 @@ export default function App() {
             file_checksum: string;
             viq_questions: QuizQuestion[];
             dq_questions: QuizQuestion[];
+            hbq_questions?: QuizQuestion[];
           }>;
         }>('/api/sync/check', {
           method: 'POST',
@@ -277,6 +315,7 @@ export default function App() {
             downloaded_at: new Date().toISOString(),
             viq_questions: upd.viq_questions,
             dq_questions: upd.dq_questions,
+            hbq_questions: upd.hbq_questions || [],
           });
         }
       }
@@ -455,10 +494,22 @@ export default function App() {
             <button
               type="button"
               onClick={handleLogoClick}
-              className="text-base sm:text-lg font-bold tracking-tight text-[#231712] dark:text-slate-100 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
-              title="Nepali Bible Quiz (7 taps for hidden admin)"
+              onPointerDown={handleLogoPointerDown}
+              onPointerUp={handleLogoPointerUp}
+              onPointerCancel={handleLogoPointerUp}
+              onPointerLeave={handleLogoPointerUp}
+              onContextMenu={(e) => e.preventDefault()}
+              className="relative text-base sm:text-lg font-bold tracking-tight text-[#231712] dark:text-slate-100 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity select-none touch-none overflow-hidden pb-1"
+              style={{ touchAction: 'none', userSelect: 'none' }}
+              title="Nepali Bible Quiz"
             >
-              Nepali Bible Quiz
+              <span>Nepali Bible Quiz</span>
+              {isLongPressing && (
+                <div
+                  className="absolute bottom-0 left-0 h-1 bg-amber-700 dark:bg-amber-400 transition-all duration-75 ease-linear rounded-full"
+                  style={{ width: `${longPressProgress}%` }}
+                />
+              )}
             </button>
           </div>
 
@@ -498,7 +549,7 @@ export default function App() {
                 route === 'holl-bible' ? 'text-[#7A2D1E] dark:text-amber-400 font-semibold' : ''
               }`}
             >
-              Holl Bible
+              Whole Bible (HBQ)
             </button>
             <button
               type="button"
@@ -555,9 +606,7 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenAdminLogin={() => {
-          setAuthInitialTab('admin_signin');
-          setRoute('auth');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          setShowVerifyAdminModal(true);
         }}
         user={user}
       />
@@ -578,11 +627,13 @@ export default function App() {
             downloadedBookIds={downloadedBookIds}
             unlockedBookIds={unlockedBookIds}
             history={history}
+            hbqTotalCount={hbqTotalPublished}
             isOnline={isOnline}
             showHero={route === 'home'}
             onSelectBook={handleSelectBook}
             onOpenAiAssistant={() => setRoute('ai-assistant')}
             onOpenSearch={() => setRoute('search')}
+            onOpenHbq={() => setRoute('holl-bible')}
           />
         )}
 
@@ -685,6 +736,13 @@ export default function App() {
           <HollBibleView
             books={books}
             user={user}
+            readingMode={preferences.reading_mode}
+            fontSize={preferences.font_size}
+            bookmarkedIds={bookmarkedIds}
+            isOnline={isOnline}
+            onChangeReadingMode={(mode) => updatePreferences({ reading_mode: mode })}
+            onToggleBookmark={handleToggleBookmark}
+            onSelectBook={handleSelectBook}
             onGoToSignIn={() => setRoute('auth')}
           />
         )}
@@ -754,12 +812,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setAuthInitialTab('admin_signin');
-                  setRoute('auth');
+                  setShowVerifyAdminModal(true);
                 }}
                 className="min-h-[44px] px-5 py-2 rounded-lg bg-amber-700 text-white text-sm font-semibold"
               >
-                Go to Admin Sign In
+                Verify Admin Access
               </button>
             </div>
           )

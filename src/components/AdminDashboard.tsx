@@ -86,10 +86,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [overviewStats, setOverviewStats] = useState<Record<string, number>>({});
   const [recentActivity, setRecentActivity] = useState<ActivityLog[]>([]);
 
-  // Questions CMS (strictly separated VIQ & DQ)
+  // Questions CMS (strictly separated VIQ, DQ & HBQ)
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [qFilterBook, setQFilterBook] = useState('ALL');
-  const [qFilterCat, setQFilterCat] = useState<QuestionCategory>('VIQ');
+  const [qFilterCat, setQFilterCat] = useState<'ALL' | QuestionCategory>('VIQ');
   const [qFilterStatus, setQFilterStatus] = useState<'ALL' | PublicationStatus>('ALL');
   const [qSearch, setQSearch] = useState('');
   const [selectedQIds, setSelectedQIds] = useState<Set<string>>(new Set());
@@ -558,7 +558,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const navItems: Array<{ id: AdminModule; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Overview', icon: <Activity className="w-4 h-4" /> },
-    { id: 'questions', label: 'VIQ & DQ Questions', icon: <Layers className="w-4 h-4" /> },
+    { id: 'questions', label: 'VIQ, DQ & HBQ Questions', icon: <Layers className="w-4 h-4" /> },
     { id: 'requests', label: 'Question Requests', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'books', label: 'Manage 66 Books', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'illustrations', label: 'Illustrations', icon: <ImageIcon className="w-4 h-4" /> },
@@ -665,6 +665,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 { label: 'Bible Books', val: overviewStats.total_books ?? 66 },
                 { label: 'VIQ Questions', val: overviewStats.viq_total ?? 0 },
                 { label: 'DQ Questions', val: overviewStats.dq_total ?? 0 },
+                { label: 'HBQ Questions', val: overviewStats.hbq_total ?? 0 },
                 { label: 'Published', val: overviewStats.published_questions ?? 0 },
                 { label: 'Drafts', val: overviewStats.draft_questions ?? 0 },
                 { label: 'Registered Users', val: overviewStats.registered_users ?? 0 },
@@ -710,34 +711,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {/* 2. VIQ & DQ QUESTION MANAGEMENT */}
+        {/* 2. VIQ, DQ & HBQ QUESTION MANAGEMENT */}
         {module === 'questions' && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-xl font-bold text-stone-900 dark:text-slate-100">
-                  Question Management (VIQ &amp; DQ Separated)
+                  Question Management (VIQ, DQ &amp; HBQ)
                 </h1>
                 <p className="text-xs text-stone-500 dark:text-slate-400">
-                  Very Important Questions (VIQ) and Detailed Questions (DQ) are managed in strictly separate sections.
+                  Very Important Questions (VIQ), Detailed Questions (DQ), and Whole Bible Questions (HBQ) are managed in strictly separate sections.
                 </p>
               </div>
-              <div className="inline-flex p-1 rounded-lg bg-stone-200/70 dark:bg-slate-800">
-                {(['VIQ', 'DQ'] as QuestionCategory[]).map((cat) => (
+              <div className="inline-flex flex-wrap p-1 rounded-lg bg-stone-200/70 dark:bg-slate-800 gap-1">
+                {(['VIQ', 'DQ', 'HBQ', 'ALL'] as Array<'ALL' | QuestionCategory>).map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => {
                       setQFilterCat(cat);
-                      setFormCategory(cat);
+                      if (cat !== 'ALL') {
+                        setFormCategory(cat);
+                        if (cat !== 'HBQ' && formBookId === 'whole_bible') {
+                          setFormBookId('genesis');
+                        }
+                      }
                     }}
-                    className={`min-h-[36px] px-4 py-1.5 rounded-md text-xs font-semibold ${
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold ${
                       qFilterCat === cat
                         ? 'bg-white dark:bg-slate-900 text-stone-900 dark:text-slate-100 shadow-xs'
                         : 'text-stone-600 dark:text-slate-400'
                     }`}
                   >
-                    {cat === 'VIQ' ? 'VIQ · Very Important' : 'DQ · Detailed Story'}
+                    {cat === 'VIQ'
+                      ? 'VIQ · Very Important'
+                      : cat === 'DQ'
+                      ? 'DQ · Detailed Story'
+                      : cat === 'HBQ'
+                      ? 'HBQ · Whole Bible'
+                      : 'All Categories'}
                   </button>
                 ))}
               </div>
@@ -773,6 +785,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) => setFormBookId(e.target.value)}
                   className="min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
                 >
+                  {formCategory === 'HBQ' && (
+                    <option value="whole_bible">
+                      0. सम्पूर्ण बाइबल (Whole Bible — HBQ General)
+                    </option>
+                  )}
                   {books.map((b) => (
                     <option key={b.book_id} value={b.book_id}>
                       {b.book_order}. {b.nepali_name} ({b.english_name})
@@ -782,11 +799,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <select
                   value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value as QuestionCategory)}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as QuestionCategory;
+                    setFormCategory(nextCat);
+                    if (nextCat !== 'HBQ' && formBookId === 'whole_bible') {
+                      setFormBookId('genesis');
+                    }
+                  }}
                   className="min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
                 >
                   <option value="VIQ">VIQ (Very Important)</option>
                   <option value="DQ">DQ (Detailed Question)</option>
+                  <option value="HBQ">HBQ (Whole Bible Question)</option>
                 </select>
 
                 <input
@@ -812,7 +836,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="text"
                 value={formChapterRef}
                 onChange={(e) => setFormChapterRef(e.target.value)}
-                placeholder="Optional Scripture Reference (e.g., उत्पत्ति १:१)"
+                placeholder={
+                  formCategory === 'HBQ'
+                    ? 'Optional Scripture Reference for HBQ (e.g., उत्पत्ति ३:१५)'
+                    : 'Scripture Reference (e.g., उत्पत्ति १:१)'
+                }
                 className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
               />
 
@@ -850,7 +878,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) => setQFilterBook(e.target.value)}
                   className="min-h-[36px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
                 >
-                  <option value="ALL">All 66 Books</option>
+                  <option value="ALL">All 66 Books + Whole Bible</option>
+                  <option value="whole_bible">0. Whole Bible (HBQ)</option>
                   {books.map((b) => (
                     <option key={b.book_id} value={b.book_id}>
                       {b.book_order}. {b.english_name}
@@ -927,7 +956,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="text-xs text-stone-500 dark:text-slate-400 tabular-nums">
-                        {book?.english_name} · {q.category} #{q.question_number} ·{' '}
+                        {q.book_id === 'whole_bible' ? 'Whole Bible (HBQ)' : book?.english_name || q.book_id} · {q.category} #{q.question_number}
+                        {q.chapter_ref ? ` · ${q.chapter_ref}` : ''} ·{' '}
                         <span
                           className={
                             q.publication_status === 'Published'
@@ -990,8 +1020,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 dark:text-slate-400">
                         <span>
-                          From {req.user_name} ({req.user_email}) · {book?.english_name} ·{' '}
+                          From {req.user_name} ({req.user_email}) ·{' '}
+                          {req.book_id === 'whole_bible' ? 'Whole Bible (सम्पूर्ण बाइबल)' : book?.english_name || req.book_id} ·{' '}
                           <strong className="text-stone-900 dark:text-slate-100">{req.category}</strong>
+                          {req.chapter_ref
+                            ? ` · Ref: ${req.chapter_ref}`
+                            : req.category === 'HBQ'
+                            ? ' · No Scripture Ref (Optional for HBQ)'
+                            : ''}
                         </span>
                         <span className="font-semibold">{req.status}</span>
                       </div>
@@ -1055,7 +1091,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <th className="py-3 px-4">Nepali / English</th>
                     <th className="py-3 px-4">Access</th>
                     <th className="py-3 px-4">Illustration</th>
-                    <th className="py-3 px-4">Published (VIQ / DQ)</th>
+                    <th className="py-3 px-4">Published (VIQ / DQ / HBQ)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 dark:divide-slate-800">
@@ -1094,7 +1130,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </select>
                       </td>
                       <td className="py-2.5 px-4 tabular-nums">
-                        VIQ {b.published_viq_count ?? 0} / DQ {b.published_dq_count ?? 0}
+                        VIQ {b.published_viq_count ?? 0} / DQ {b.published_dq_count ?? 0} / HBQ {b.published_hbq_count ?? 0}
                       </td>
                     </tr>
                   ))}
@@ -1208,7 +1244,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
                 <h2 className="text-sm font-semibold">Import CSV or XLSX File</h2>
                 <p className="text-xs text-stone-600 dark:text-slate-400">
-                  Required columns: book_id, book_name, category (VIQ/DQ), question_number, question, answer, status. Invalid rows are skipped without damaging published content.
+                  Required columns: book_id (or whole_bible for HBQ), book_name, category (VIQ/DQ/HBQ), question_number, question, answer, status. Invalid rows are skipped without damaging published content.
                 </p>
                 <label className="block space-y-1">
                   <span className="text-xs font-medium">Default Category (if column omitted)</span>
@@ -1219,6 +1255,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <option value="VIQ">VIQ (Very Important)</option>
                     <option value="DQ">DQ (Detailed Question)</option>
+                    <option value="HBQ">HBQ (Whole Bible Question)</option>
                   </select>
                 </label>
                 <input
@@ -1258,7 +1295,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
                 <h2 className="text-sm font-semibold">Export Questions</h2>
                 <p className="text-xs text-stone-600 dark:text-slate-400">
-                  Export all questions or separate VIQ / DQ archives in Excel XLSX or UTF-8 CSV format.
+                  Export all questions or separate VIQ / DQ / HBQ archives in Excel XLSX or UTF-8 CSV format.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -1296,6 +1333,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="min-h-[40px] px-3.5 py-2 rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-medium inline-flex items-center"
                   >
                     Export DQ Only (CSV)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadAuthenticatedFile(
+                        '/api/admin/export?format=csv&category=HBQ',
+                        'nepali_bible_quiz_hbq.csv'
+                      ).catch(notifyErr)
+                    }
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-medium inline-flex items-center"
+                  >
+                    Export HBQ Only (CSV)
                   </button>
                 </div>
               </div>

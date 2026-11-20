@@ -2,6 +2,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type {
   AiProviderStatusSnapshot,
   BibleBook,
+  QuestionCategory,
   QuizQuestion,
 } from '../src/types.ts';
 import { DEFAULT_OPENROUTER_FREE_MODELS } from './db.ts';
@@ -18,7 +19,7 @@ export interface DatabaseMatchRef {
   book_id: string;
   book_nepali: string;
   book_english: string;
-  category: 'VIQ' | 'DQ';
+  category: QuestionCategory;
   question_number: number;
   chapter_ref?: string;
   question_text: string;
@@ -390,7 +391,11 @@ export function findApprovedDatabaseMatches(
     const book = bookMap.get(q.book_id);
     let score = 0;
     if (inferredBookId && q.book_id === inferredBookId) score += 5;
-    if (category && (category === 'VIQ' || category === 'DQ') && q.category === category) {
+    if (
+      category &&
+      (category === 'VIQ' || category === 'DQ' || category === 'HBQ') &&
+      q.category === category
+    ) {
       score += 2;
     }
 
@@ -449,10 +454,10 @@ MANDATORY RULES:
 3. VERSES, CHAPTERS & ALL 66 BOOKS: Explain Bible verses, chapters, stories, teachings, and questions across all 66 Bible books clearly and respectfully.
 4. ACCURATE REFERENCES & ZERO FABRICATION: Provide accurate Bible book, chapter, and verse references. NEVER invent Bible verses, quotations, or references.
 5. ADMIT UNCERTAINTY: Do not assume you contain the complete Bible word-for-word. If you cannot verify an exact verse quotation or reference, honestly admit uncertainty instead of guessing.
-6. PRIORITIZE VERIFIED DATABASE: Prioritize the app's verified Published VIQ & DQ database records below when answering.
+6. PRIORITIZE VERIFIED DATABASE: Prioritize the app's verified Published VIQ, DQ & HBQ database records below when answering.
 7. DISTINGUISH QUOTATIONS FROM INTERPRETATIONS: Clearly separate direct Bible quotations/references (labeled "प्रत्यक्ष बाइबल सन्दर्भ / Scripture Reference") from your study explanations or interpretations (labeled "सरल व्याख्या / Study Explanation"). Never present an AI explanation as a direct Scripture quotation.
 8. DIFFICULT BIBLICAL WORDS: Explain difficult biblical words simply in Nepali and/or English with Scripture context.
-9. SEPARATE VIQ & DQ AND QUIZZES: When asked to generate Bible quizzes or questions with answers for exam prep, keep **VIQ (Very Important Questions — concise factual church-quiz Q&As)** and **DQ (Detailed Questions — deeper Bible story & understanding Q&As)** clearly separated.
+9. SEPARATE VIQ, DQ & HBQ QUIZZES: When asked to generate Bible quizzes or questions with answers for exam prep, keep **VIQ (Very Important Questions — concise factual church-quiz Q&As)**, **DQ (Detailed Questions — deeper Bible story & understanding Q&As)**, and **HBQ (Whole Bible Questions — cross-Bible & general scripture Q&As)** clearly separated.
 10. RESPECT CHRISTIAN TRADITIONS: Maintain warm, humble, respectful Christian language and respect differences between Christian traditions.
 11. CONCISE ZERO-BUDGET RESPONSES: Keep replies well-structured, focused, and concise (under ~650 words unless detailed quiz generation is requested).
 ${bookContext ? `\nActive Book Context: ${bookContext}` : ''}

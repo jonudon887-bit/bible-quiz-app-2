@@ -61,7 +61,7 @@ interface DatabaseMatch {
   book_id: string;
   book_nepali: string;
   book_english: string;
-  category: 'VIQ' | 'DQ';
+  category: QuestionCategory;
   question_number: number;
   chapter_ref?: string;
   question_text: string;
@@ -117,7 +117,7 @@ function createGreetingMessage(): ChatMessage {
     id: `msg_welcome_${Date.now()}`,
     role: 'assistant',
     content:
-      'जय मसीह! म नेपाली बाइबल क्विज एपको विशेष बाइबल अध्ययन सहायक हुँ। म केवल पवित्र बाइबलसँग सम्बन्धित प्रश्नहरूको उत्तर दिन्छु—पद व्याख्या, अध्याय वा कथा बुझाउने, कठिन शब्दको अर्थ, र VIQ / DQ बाइबल प्रश्नोत्तर तयार गर्ने। तपाईं नेपाली वा अङ्ग्रेजीमा टाइप वा आवाज (Voice) मार्फत सोध्न सक्नुहुन्छ।',
+      'जय मसीह! म नेपाली बाइबल क्विज एपको विशेष बाइबल अध्ययन सहायक हुँ। म केवल पवित्र बाइबलसँग सम्बन्धित प्रश्नहरूको उत्तर दिन्छु—पद व्याख्या, अध्याय वा कथा बुझाउने, कठिन शब्दको अर्थ, र VIQ / DQ / HBQ बाइबल प्रश्नोत्तर तयार गर्ने। तपाईं नेपाली वा अङ्ग्रेजीमा टाइप वा आवाज (Voice) मार्फत सोध्न सक्नुहुन्छ।',
     createdAt: new Date().toISOString(),
   };
 }

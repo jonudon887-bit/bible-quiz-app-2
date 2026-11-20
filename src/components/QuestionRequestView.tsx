@@ -50,10 +50,29 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.user_id]);
 
+  useEffect(() => {
+    if (initialBookId) setBookId(initialBookId);
+    if (initialCategory) setCategory(initialCategory);
+  }, [initialBookId, initialCategory]);
+
+  const handleCategoryChange = (nextCategory: QuestionCategory) => {
+    setCategory(nextCategory);
+    if (nextCategory !== 'HBQ' && bookId === 'whole_bible') {
+      setBookId('genesis');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage('');
     setError('');
+
+    const trimmedRef = chapterRef.trim();
+    if ((category === 'VIQ' || category === 'DQ') && !trimmedRef) {
+      setError(`Scripture Reference is mandatory for ${category} questions (e.g., उत्पत्ति ३:१५).`);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await apiRequest<{ request: QuestionRequest; message: string }>('/api/requests', {
@@ -61,7 +80,7 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
         body: JSON.stringify({
           book_id: bookId,
           category,
-          chapter_ref: chapterRef,
+          chapter_ref: trimmedRef,
           question_text: questionText,
           answer_text: answerText,
         }),
@@ -88,7 +107,7 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
           Sign In Required to Submit Question Requests
         </h1>
         <p className="text-sm text-stone-600 dark:text-slate-300">
-          Only signed-in users can submit new VIQ or DQ Bible questions. All submitted requests are reviewed by an administrator before publication.
+          Only signed-in users can submit new VIQ, DQ, or HBQ Bible questions. All submitted requests are reviewed by an administrator before publication.
         </p>
         <button
           type="button"
@@ -102,6 +121,8 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
     );
   }
 
+  const isRefMandatory = category === 'VIQ' || category === 'DQ';
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
       <div className="lg:col-span-7 space-y-6">
@@ -110,7 +131,7 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
             Submit a Bible Question Request
           </h1>
           <p className="text-sm text-stone-600 dark:text-slate-400">
-            Contribute Nepali Bible questions for church quizzes (VIQ) or story explanations (DQ). An administrator reviews every submission before it is published.
+            Contribute Nepali Bible questions for church quizzes (VIQ), detailed stories (DQ), or Whole Bible Questions (HBQ). An administrator reviews every submission before publication.
           </p>
         </div>
 
@@ -118,6 +139,56 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
           onSubmit={handleSubmit}
           className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-6 space-y-5"
         >
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
+              Question Category (Strictly Separated)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => handleCategoryChange('VIQ')}
+                className={`p-3 rounded-xl border text-left transition-colors ${
+                  category === 'VIQ'
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-600 text-stone-900 dark:text-slate-100'
+                    : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-400'
+                }`}
+              >
+                <div className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  VIQ · Very Important
+                </div>
+                <div className="text-[11px] mt-0.5">Scripture ref mandatory</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCategoryChange('DQ')}
+                className={`p-3 rounded-xl border text-left transition-colors ${
+                  category === 'DQ'
+                    ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-600 text-stone-900 dark:text-slate-100'
+                    : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-400'
+                }`}
+              >
+                <div className="text-xs font-semibold text-sky-800 dark:text-sky-300">
+                  DQ · Detailed Question
+                </div>
+                <div className="text-[11px] mt-0.5">Scripture ref mandatory</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCategoryChange('HBQ')}
+                className={`p-3 rounded-xl border text-left transition-colors ${
+                  category === 'HBQ'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-600 text-stone-900 dark:text-slate-100'
+                    : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-400'
+                }`}
+              >
+                <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                  HBQ · Whole Bible
+                </div>
+                <div className="text-[11px] mt-0.5">Scripture ref optional</div>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
@@ -128,6 +199,11 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
                 onChange={(e) => setBookId(e.target.value)}
                 className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm text-stone-900 dark:text-slate-100"
               >
+                {category === 'HBQ' && (
+                  <option value="whole_bible">
+                    0. सम्पूर्ण बाइबल (Whole Bible / Cross-Bible)
+                  </option>
+                )}
                 {books.map((b) => (
                   <option key={b.book_id} value={b.book_id}>
                     {b.book_order}. {b.nepali_name} ({b.english_name})
@@ -138,52 +214,23 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
 
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
-                Scripture Reference (Optional)
+                {isRefMandatory
+                  ? 'Scripture Reference * (Mandatory)'
+                  : 'Scripture Reference (Optional for HBQ)'}
               </span>
               <input
                 type="text"
+                required={isRefMandatory}
                 value={chapterRef}
                 onChange={(e) => setChapterRef(e.target.value)}
-                placeholder="e.g., उत्पत्ति ३:१५"
+                placeholder={
+                  isRefMandatory
+                    ? 'Required: e.g., उत्पत्ति ३:१५'
+                    : 'Optional: leave blank or e.g., उत्पत्ति ३:१५'
+                }
                 className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-nepali text-stone-900 dark:text-slate-100"
               />
             </label>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
-              Question Category (Strictly Separated)
-            </span>
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setCategory('VIQ')}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  category === 'VIQ'
-                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-600 text-stone-900 dark:text-slate-100'
-                    : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-400'
-                }`}
-              >
-                <div className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  VIQ · Very Important
-                </div>
-                <div className="text-[11px] mt-0.5">Church quiz &amp; key facts</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategory('DQ')}
-                className={`p-3 rounded-xl border text-left transition-colors ${
-                  category === 'DQ'
-                    ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-600 text-stone-900 dark:text-slate-100'
-                    : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-400'
-                }`}
-              >
-                <div className="text-xs font-semibold text-sky-800 dark:text-sky-300">
-                  DQ · Detailed Question
-                </div>
-                <div className="text-[11px] mt-0.5">Bible story &amp; explanation</div>
-              </button>
-            </div>
           </div>
 
           <label className="block space-y-1.5">
@@ -209,7 +256,7 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
               rows={4}
               value={answerText}
               onChange={(e) => setAnswerText(e.target.value)}
-              placeholder="सही बाइबल उत्तर र सन्दर्भ लेख्नुहोस्..."
+              placeholder="सही बाइबल उत्तर लेख्नुहोस्..."
               className="w-full px-3 py-2.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-nepali text-stone-900 dark:text-slate-100"
             />
           </label>
@@ -253,11 +300,15 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
                   key={req.request_id}
                   className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 space-y-2"
                 >
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-xs gap-2">
                     <span className="text-stone-600 dark:text-slate-300 font-medium">
-                      {book?.english_name || req.book_id} · {req.category}
+                      {req.book_id === 'whole_bible'
+                        ? 'Whole Bible'
+                        : book?.english_name || req.book_id}{' '}
+                      · {req.category}
+                      {req.chapter_ref ? ` · ${req.chapter_ref}` : ''}
                     </span>
-                    <span className="inline-flex items-center gap-1 font-medium">
+                    <span className="inline-flex items-center gap-1 font-medium shrink-0">
                       {req.status === 'Approved' ? (
                         <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Approved

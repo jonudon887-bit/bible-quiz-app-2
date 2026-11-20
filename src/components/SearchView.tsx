@@ -21,6 +21,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [matchingBooks, setMatchingBooks] = useState<BibleBook[]>([]);
   const [viqResults, setViqResults] = useState<QuizQuestion[]>([]);
   const [dqResults, setDqResults] = useState<QuizQuestion[]>([]);
+  const [hbqResults, setHbqResults] = useState<QuizQuestion[]>([]);
 
   const bookMap = new Map(books.map((b) => [b.book_id, b]));
 
@@ -35,10 +36,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
         matching_books: BibleBook[];
         viq_results: QuizQuestion[];
         dq_results: QuizQuestion[];
+        hbq_results?: QuizQuestion[];
       }>(`/api/search?${params.toString()}`);
       setMatchingBooks(data.matching_books);
       setViqResults(data.viq_results);
       setDqResults(data.dq_results);
+      setHbqResults(data.hbq_results || []);
     } catch {
       // Fallback to local book name filter if offline
       const q = query.trim().toLowerCase();
@@ -53,6 +56,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       );
       setViqResults([]);
       setDqResults([]);
+      setHbqResults([]);
     } finally {
       setLoading(false);
     }
@@ -68,6 +72,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   const showViq = categoryFilter === 'ALL' || categoryFilter === 'VIQ';
   const showDq = categoryFilter === 'ALL' || categoryFilter === 'DQ';
+  const showHbq = categoryFilter === 'ALL' || categoryFilter === 'HBQ';
+  const visibleTrackCount = Number(showViq) + Number(showDq) + Number(showHbq);
 
   return (
     <div className="space-y-6">
@@ -76,13 +82,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
           Search Bible Books &amp; Questions
         </h1>
         <p className="text-sm text-stone-600 dark:text-slate-400">
-          Search Nepali or English book names and questions. VIQ and DQ results remain strictly separated.
+          Search Nepali or English book names and questions. VIQ, DQ, and HBQ results remain strictly separated.
         </p>
       </div>
 
       <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-6 relative">
+          <div className="md:col-span-5 relative">
             <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -100,7 +106,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
               className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm text-stone-900 dark:text-slate-100"
               aria-label="Filter by Bible book"
             >
-              <option value="ALL">All 66 Bible Books</option>
+              <option value="ALL">All 66 Books + Whole Bible</option>
+              <option value="whole_bible">0. सम्पूर्ण बाइबल (Whole Bible HBQ)</option>
               {books.map((b) => (
                 <option key={b.book_id} value={b.book_id}>
                   {b.book_order}. {b.nepali_name} ({b.english_name})
@@ -109,8 +116,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </select>
           </div>
 
-          <div className="md:col-span-3 flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-slate-800">
-            {(['ALL', 'VIQ', 'DQ'] as const).map((cat) => (
+          <div className="md:col-span-4 flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-slate-800">
+            {(['ALL', 'VIQ', 'DQ', 'HBQ'] as const).map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -121,7 +128,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     : 'text-stone-600 dark:text-slate-400'
                 }`}
               >
-                {cat === 'ALL' ? 'Both' : cat}
+                {cat === 'ALL' ? 'All' : cat}
               </button>
             ))}
           </div>
@@ -164,8 +171,16 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </section>
       )}
 
-      {/* Strictly Separated VIQ & DQ Results */}
-      <div className={`grid grid-cols-1 ${showViq && showDq ? 'lg:grid-cols-2' : ''} gap-6`}>
+      {/* Strictly Separated VIQ, DQ & HBQ Results */}
+      <div
+        className={`grid grid-cols-1 ${
+          visibleTrackCount >= 3
+            ? 'lg:grid-cols-3'
+            : visibleTrackCount === 2
+            ? 'lg:grid-cols-2'
+            : ''
+        } gap-6`}
+      >
         {showViq && (
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-amber-200 dark:border-amber-900/60 pb-2">
@@ -249,6 +264,60 @@ export const SearchView: React.FC<SearchViewProps> = ({
                             type="button"
                             onClick={() => onSelectBook(book)}
                             className="text-sky-700 dark:text-sky-400 font-medium hover:underline"
+                          >
+                            Open Book
+                          </button>
+                        )}
+                      </div>
+                      <p className="font-nepali font-medium text-stone-900 dark:text-slate-100">
+                        {q.question_text}
+                      </p>
+                      <p className="font-nepali text-sm text-stone-600 dark:text-slate-300">
+                        {q.answer_text}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {showHbq && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between border-b border-emerald-200 dark:border-emerald-900/60 pb-2">
+              <h2 className="text-base font-semibold text-emerald-800 dark:text-emerald-300">
+                Whole Bible Questions (HBQ)
+              </h2>
+              <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400">
+                {hbqResults.length} results
+              </span>
+            </div>
+            {hbqResults.length === 0 ? (
+              <div className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 text-sm text-stone-500 dark:text-slate-400">
+                No HBQ questions matched your search.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {hbqResults.map((q) => {
+                  const book = bookMap.get(q.book_id);
+                  return (
+                    <div
+                      key={q.question_id}
+                      className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-xs text-stone-500 dark:text-slate-400">
+                        <span className="font-nepali">
+                          {q.book_id === 'whole_bible'
+                            ? 'सम्पूर्ण बाइबल (Whole Bible)'
+                            : `${book?.nepali_name} (${book?.english_name})`}{' '}
+                          · HBQ #{q.question_number}
+                        </span>
+                        {book && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectBook(book)}
+                            className="text-emerald-700 dark:text-emerald-400 font-medium hover:underline"
                           >
                             Open Book
                           </button>

@@ -1,4 +1,4 @@
-export type QuestionCategory = 'VIQ' | 'DQ';
+export type QuestionCategory = 'VIQ' | 'DQ' | 'HBQ';
 export type PublicationStatus = 'Draft' | 'Published';
 export type ReadingMode = 'direct' | 'indirect';
 export type ThemeMode = 'light' | 'dark';
@@ -18,6 +18,7 @@ export interface BibleBook {
   updated_at: string;
   published_viq_count?: number;
   published_dq_count?: number;
+  published_hbq_count?: number;
   total_published_count?: number;
   file_checksum?: string;
   file_size?: number;
@@ -232,6 +233,7 @@ export interface OfflineBookBundle {
   downloaded_at: string;
   viq_questions: QuizQuestion[];
   dq_questions: QuizQuestion[];
+  hbq_questions?: QuizQuestion[];
 }
 
 export interface ImportReport {

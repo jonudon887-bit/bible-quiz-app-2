@@ -48,11 +48,21 @@ export interface StoredUnlock {
   unlocked_at: string;
 }
 
+export interface AdminDeviceRecord {
+  installation_id: string;
+  device_token: string;
+  device_type: 'pc' | 'mobile';
+  user_agent_hash: string;
+  registered_at: string;
+  last_active_at: string;
+}
+
 export interface DatabaseState {
   books: BibleBook[];
   questions: QuizQuestion[];
   users: StoredUser[];
   unlocks: StoredUnlock[];
+  admin_devices: AdminDeviceRecord[];
   requests: QuestionRequest[];
   illustrations: BibleIllustration[];
   bookmarks: Array<BookmarkItem & { user_id: string }>;
@@ -112,7 +122,7 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   terms_text:
     'This application provides Nepali Protestant Bible quiz questions and study notes across all 66 books for personal devotion, fellowship, and church quiz preparation. Content may be downloaded for offline personal use. Redistribution of bulk database exports without permission is prohibited. Question requests submitted by signed-in users are reviewed by administrators prior to publication.',
   about_text:
-    'Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into two clearly separated study tracks: Very Important Questions (VIQ) for church quizzes and Detailed Questions (DQ) for deeper biblical story understanding.',
+    'Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into three clearly separated study tracks: Very Important Questions (VIQ) for church quizzes, Detailed Questions (DQ) for deeper biblical story understanding, and Whole Bible Questions (HBQ) covering cross-Bible themes and general scripture knowledge.',
 };
 
 export function hashPassword(password: string): string {
@@ -220,6 +230,7 @@ function createInitialState(): DatabaseState {
     questions: INITIAL_QUESTIONS.map((q) => ({ ...q })),
     users,
     unlocks: [],
+    admin_devices: [],
     requests: [],
     illustrations: BUILTIN_ILLUSTRATIONS.map((i) => ({ ...i })),
     bookmarks: [],
@@ -393,9 +404,21 @@ class BibleDatabase {
         mergedAppSettings.privacy_policy_text = DEFAULT_APP_SETTINGS.privacy_policy_text;
       }
 
+      const loadedQuestions = Array.isArray(parsed.questions) ? parsed.questions : base.questions;
+      const shouldSeedStarterHbq =
+        Array.isArray(parsed.questions) &&
+        !parsed.questions.some((q) => q.category === 'HBQ') &&
+        !mergedAppSettings.about_text.includes('HBQ');
+      if (shouldSeedStarterHbq) {
+        const starterHbq = INITIAL_QUESTIONS.filter((q) => q.category === 'HBQ').map((q) => ({ ...q }));
+        loadedQuestions.push(...starterHbq);
+        mergedAppSettings.about_text = DEFAULT_APP_SETTINGS.about_text;
+      }
+
       return {
         ...base,
         ...parsed,
+        questions: loadedQuestions,
         users,
         books: parsed.books && parsed.books.length === 66 ? parsed.books : base.books,
         illustrations:
@@ -446,16 +469,19 @@ class BibleDatabase {
       });
     const viq = published.filter((q) => q.category === 'VIQ');
     const dq = published.filter((q) => q.category === 'DQ');
+    const hbq = published.filter((q) => q.category === 'HBQ');
     const payload = JSON.stringify({
       book_id: bookId,
       viq: viq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
       dq: dq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
+      hbq: hbq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
     });
     const checksum = crypto.createHash('sha256').update(payload).digest('hex');
     const byteSize = Buffer.byteLength(payload, 'utf-8');
     return {
       viq,
       dq,
+      hbq,
       checksum,
       byteSize,
     };

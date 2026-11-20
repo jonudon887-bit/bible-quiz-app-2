@@ -86,6 +86,7 @@ export const DownloadedBooksView: React.FC<DownloadsPageProps> = ({
           file_checksum: string;
           viq_questions: any[];
           dq_questions: any[];
+          hbq_questions?: any[];
         }>;
       }>('/api/sync/check', {
         method: 'POST',
@@ -99,6 +100,7 @@ export const DownloadedBooksView: React.FC<DownloadsPageProps> = ({
           downloaded_at: new Date().toISOString(),
           viq_questions: upd.viq_questions,
           dq_questions: upd.dq_questions,
+          hbq_questions: upd.hbq_questions || [],
         });
       }
       await loadBundles();
@@ -169,7 +171,7 @@ export const DownloadedBooksView: React.FC<DownloadsPageProps> = ({
                   {book.nepali_name} ({book.english_name})
                 </h3>
                 <p className="text-xs text-stone-500 dark:text-slate-400 tabular-nums">
-                  VIQ {bundle.viq_questions.length} · DQ {bundle.dq_questions.length} · Checksum {bundle.file_checksum.slice(0, 10)}
+                  VIQ {bundle.viq_questions.length} · DQ {bundle.dq_questions.length} · HBQ {bundle.hbq_questions?.length || 0} · Checksum {bundle.file_checksum.slice(0, 10)}
                 </p>
               </div>
 
@@ -249,7 +251,7 @@ export const BookmarksView: React.FC<BookmarksViewProps> = ({
           Bookmarked Questions
         </h1>
         <p className="text-sm text-stone-600 dark:text-slate-400">
-          Your saved Nepali Bible questions across VIQ and DQ study tracks.
+          Your saved Nepali Bible questions across VIQ, DQ, and HBQ study tracks.
         </p>
       </div>
 
@@ -271,7 +273,10 @@ export const BookmarksView: React.FC<BookmarksViewProps> = ({
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-stone-500 dark:text-slate-400">
                   <span className="font-nepali">
-                    {book?.nepali_name || bm.book_id} ({book?.english_name}) · {bm.category} #{bm.question_number}
+                    {bm.book_id === 'whole_bible'
+                      ? 'सम्पूर्ण बाइबल (Whole Bible)'
+                      : `${book?.nepali_name || bm.book_id} (${book?.english_name || ''})`}{' '}
+                    · {bm.category} #{bm.question_number}
                   </span>
                   <div className="flex items-center gap-2">
                     {book && (
@@ -504,7 +509,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           <div className="inline-flex p-1 rounded-lg bg-stone-100 dark:bg-slate-800 shrink-0">
-            {(['ALL', 'VIQ', 'DQ'] as Array<'ALL' | QuestionCategory>).map((pref) => (
+            {(['ALL', 'VIQ', 'DQ', 'HBQ'] as Array<'ALL' | QuestionCategory>).map((pref) => (
               <button
                 key={pref}
                 type="button"
@@ -515,7 +520,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : 'text-stone-600 dark:text-slate-400'
                 }`}
               >
-                {pref === 'ALL' ? 'Both' : pref}
+                {pref === 'ALL' ? 'All' : pref}
               </button>
             ))}
           </div>
@@ -624,7 +629,7 @@ export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings 
         <div className="space-y-3 text-sm text-stone-700 dark:text-slate-300 leading-relaxed">
           <p>{appSettings.about_text}</p>
           <p>
-            All 66 Protestant Bible books are arranged in traditional order from Genesis (उत्पत्ति) to Revelation (प्रकाश), supporting offline reading, Nepali Unicode fonts, and separated VIQ / DQ quiz tracks.
+            All 66 Protestant Bible books are arranged in traditional order from Genesis (उत्पत्ति) to Revelation (प्रकाश), supporting offline reading, Nepali Unicode fonts, and separated VIQ, DQ, and HBQ quiz tracks.
           </p>
         </div>
       )}

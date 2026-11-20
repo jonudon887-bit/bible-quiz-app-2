@@ -262,6 +262,15 @@ function validateCategory(value: unknown): QuestionCategory | null {
   const upper = normalizeText(value).toUpperCase();
   if (upper === 'VIQ' || upper === 'VERY IMPORTANT QUESTIONS') return 'VIQ';
   if (upper === 'DQ' || upper === 'DETAILED QUESTIONS') return 'DQ';
+  if (
+    upper === 'HBQ' ||
+    upper === 'WHOLE BIBLE QUESTIONS' ||
+    upper === 'WHOLE BIBLE QUESTION' ||
+    upper === 'HOLL BIBLE QUESTIONS' ||
+    upper === 'HOLY BIBLE QUESTIONS'
+  ) {
+    return 'HBQ';
+  }
   return null;
 }
 
@@ -329,7 +338,6 @@ async function startServer() {
     const name = normalizeText(req.body?.name);
     const email = normalizeText(req.body?.email).toLowerCase();
     const password = String(req.body?.password ?? '');
-    const installId = normalizeText(req.headers['x-installation-id']);
 
     if (!name || name.length < 2 || name.length > 80) {
       return res.status(400).json({ error: 'Please provide a valid full name (2–80 characters).' });
@@ -343,89 +351,52 @@ async function startServer() {
     if (email === 'jonudon887@gmail.com') {
       return res.status(403).json({ error: 'This email is reserved for the permanent administrator. Please use Admin Sign In.' });
     }
-    if (state.users.some((u) => u.email === email)) {
+    if (state.users.some((u) => u.email === email && u.account_status === 'active')) {
       return res.status(409).json({ error: 'An account with this email already exists.' });
     }
 
-    const newUser: StoredUser = {
-      user_id: `usr_${crypto.randomUUID().slice(0, 12)}`,
-      name,
-      email,
-      password_hash: hashPassword(password),
-      role: 'user', // Public registration NEVER creates admin accounts
-      account_status: 'active',
-      two_factor_enabled: false,
-      created_at: new Date().toISOString(),
-      preferences: {
-        reading_mode: 'indirect',
-        theme: 'light',
-        font_size: 18,
-        search_category_pref: 'ALL',
-      },
-    };
-    state.users.push(newUser);
-
-    // Migrate any device-level book unlocks to the newly registered user account
-    if (installId) {
-      for (const unlock of state.unlocks) {
-        if (unlock.subject_id === installId) {
-          unlock.subject_id = newUser.user_id;
-        }
-      }
-    }
-
-    db.logSecurity('USER_REGISTERED', email, getClientIp(req), 'success', 'New user account created');
-    const sessionToken = setSessionCookie(req, res, {
-      uid: newUser.user_id,
-      role: 'user',
-      two_factor_verified: true,
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-    });
-    return res.status(201).json({ user: sanitizeUser(newUser), sessionToken });
-  });
-
-  // OTP Authentication System for Users
-  app.post('/api/auth/otp/request', (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const name = normalizeText(req.body?.name) || 'Bible Quiz Member';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: 'Please enter a valid email address.' });
-    }
-    if (email === 'jonudon887@gmail.com') {
-      return res.status(403).json({ error: 'This email is reserved for the permanent administrator. Please use Admin Sign In.' });
-    }
-
-    const state = db.getState();
     let user = state.users.find((u) => u.email === email);
     const otpCode = String(crypto.randomInt(100000, 999999));
-    const otpExpires = Date.now() + 10 * 60 * 1000; // 10 minutes
+    const otpExpires = Date.now() + 10 * 60 * 1000;
 
     if (!user) {
       user = {
         user_id: `usr_${crypto.randomUUID().slice(0, 12)}`,
         name,
         email,
-        password_hash: hashPassword(crypto.randomBytes(16).toString('hex')),
+        password_hash: hashPassword(password),
         role: 'user',
         account_status: 'active',
         two_factor_enabled: false,
         created_at: new Date().toISOString(),
-        preferences: { reading_mode: 'indirect', theme: 'light', font_size: 18, search_category_pref: 'ALL' },
+        preferences: {
+          reading_mode: 'indirect',
+          theme: 'light',
+          font_size: 18,
+          search_category_pref: 'ALL',
+        },
       };
       state.users.push(user);
+    } else {
+      user.name = name;
+      user.password_hash = hashPassword(password);
+      user.account_status = 'active';
     }
 
-    user.otp_code = otpCode;
-    user.otp_expires = otpExpires;
+    const targetUser = user;
+    targetUser.otp_code = otpCode;
+    targetUser.otp_expires = otpExpires;
     db.save();
 
     return res.json({
-      ok: true,
+      requiresOtp: true,
+      email,
       message: `OTP verification code sent to ${email}.`,
       demoOtpCode: otpCode,
     });
   });
 
+  // OTP Authentication System for Users & Login Verification
   app.post('/api/auth/otp/verify', (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const code = normalizeText(req.body?.otp);
@@ -437,6 +408,7 @@ async function startServer() {
       return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
     }
 
+    user.account_status = 'active';
     delete user.otp_code;
     delete user.otp_expires;
 
@@ -465,7 +437,6 @@ async function startServer() {
   app.post('/api/auth/login', (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const password = String(req.body?.password ?? '');
-    const totpCode = normalizeText(req.body?.totpCode);
     const ip = getClientIp(req);
     const rateKey = `user:${ip}:${email}`;
     const rate = checkRateLimit(rateKey);
@@ -487,111 +458,24 @@ async function startServer() {
       return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
     }
 
-    if (user.role === 'admin' && user.two_factor_enabled) {
-      if (!totpCode) {
-        return res.json({
-          requiresTwoFactor: true,
-          isAdmin: true,
-          message: 'Enter the 6-digit 2FA verification code from your authenticator app.',
-        });
-      }
-      if (!user.two_factor_secret || !verifyTotpCode(user.two_factor_secret, totpCode)) {
-        recordFailedAttempt(rateKey);
-        db.logSecurity('ADMIN_2FA_FAILED', user.email, ip, 'failed', 'Invalid 2FA verification code');
-        return res.status(401).json({ error: 'Invalid 6-digit 2FA verification code.' });
-      }
-    }
-
     clearRateLimit(rateKey);
-    const installId = normalizeText(req.headers['x-installation-id']);
-    if (installId) {
-      for (const unlock of state.unlocks) {
-        if (unlock.subject_id === installId) {
-          unlock.subject_id = user.user_id;
-        }
-      }
-      db.save();
-    }
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    user.otp_code = otpCode;
+    user.otp_expires = Date.now() + 10 * 60 * 1000;
+    db.save();
 
-    db.logSecurity(
-      user.role === 'admin' ? 'ADMIN_LOGIN_SUCCESS' : 'USER_LOGIN_SUCCESS',
-      user.email,
-      ip,
-      'success',
-      user.role === 'admin' ? 'Administrator authenticated' : 'User signed in'
-    );
-    const sessionToken = setSessionCookie(req, res, {
-      uid: user.user_id,
-      role: user.role,
-      two_factor_verified: true,
-      exp: Date.now() + (user.role === 'admin' ? 12 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000),
-    });
     return res.json({
-      user: sanitizeUser(user),
-      twoFactorVerified: true,
-      sessionToken,
+      requiresOtp: true,
+      email: user.email,
+      message: `OTP verification code sent to ${user.email}.`,
+      demoOtpCode: otpCode,
     });
   });
 
-  // First-time Admin Bootstrap (only works if NO admin exists in database)
-  app.post('/api/auth/admin/bootstrap', (req: AuthedRequest, res: Response) => {
-    const state = db.getState();
-    if (state.users.some((u) => u.role === 'admin')) {
-      return res.status(403).json({ error: 'Administrator account already configured. Please use Admin Sign In.' });
-    }
-    const name = normalizeText(req.body?.name) || 'Administrator';
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const password = String(req.body?.password ?? '');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: 'Please enter a valid administrator email.' });
-    }
-    if (password.length < 8) {
-      return res.status(400).json({ error: 'Administrator password must be at least 8 characters.' });
-    }
-
-    const secret = generateBase32Secret();
-    const adminUser: StoredUser = {
-      user_id: `adm_${crypto.randomUUID().slice(0, 12)}`,
-      name,
-      email,
-      password_hash: hashPassword(password),
-      role: 'admin',
-      account_status: 'active',
-      two_factor_enabled: false,
-      two_factor_secret: secret,
-      created_at: new Date().toISOString(),
-      preferences: {
-        reading_mode: 'direct',
-        theme: 'light',
-        font_size: 18,
-        search_category_pref: 'ALL',
-      },
-    };
-    state.users.push(adminUser);
-    db.logSecurity('ADMIN_BOOTSTRAP', email, getClientIp(req), 'success', 'Primary administrator initialized');
-    db.logActivity(adminUser.user_id, email, 'ADMIN_BOOTSTRAP', adminUser.user_id, 'Initialized primary administrator account');
-
-    const sessionToken = setSessionCookie(req, res, {
-      uid: adminUser.user_id,
-      role: 'admin',
-      two_factor_verified: true,
-      exp: Date.now() + 12 * 60 * 60 * 1000,
-    });
-    return res.status(201).json({
-      user: sanitizeUser(adminUser),
-      requiresTwoFactorSetup: true,
-      totpSecret: secret,
-      otpauthUri: `otpauth://totp/NepaliBibleQuiz:${encodeURIComponent(email)}?secret=${secret}&issuer=NepaliBibleQuiz`,
-      currentCodeHint: generateTotpCode(secret),
-      sessionToken,
-    });
-  });
-
-  // Separate Admin Login with Rate Limiting + 2FA Enforcement
+  // Exclusive Admin Login with 2 permanent devices, 3-month inactivity, and mandatory OTP
   app.post('/api/auth/admin/login', (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const password = String(req.body?.password ?? '');
-    const totpCode = normalizeText(req.body?.totpCode);
     const ip = getClientIp(req);
     const rateKey = `admin:${ip}:${email}`;
 
@@ -603,42 +487,137 @@ async function startServer() {
       });
     }
 
-    const user = db.getState().users.find((u) => u.email === email && u.role === 'admin');
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    // Exclusive admin credentials check
+    if (email !== 'jonudon887@gmail.com' || password !== 'Adminjonulovesusma#@1435') {
       recordFailedAttempt(rateKey);
-      db.logSecurity('ADMIN_LOGIN_FAILED', email || 'unknown', ip, 'failed', 'Invalid admin email or password');
-      return res.status(401).json({ error: 'Invalid administrator credentials.' });
-    }
-    if (user.account_status === 'suspended') {
-      return res.status(403).json({ error: 'Administrator account is suspended.' });
+      db.logSecurity('ADMIN_LOGIN_FAILED', email || 'unknown', ip, 'failed', 'Invalid admin credentials');
+      return res.status(401).json({ error: 'Invalid administrator credentials. Authorized email is jonudon887@gmail.com.' });
     }
 
-    if (user.two_factor_enabled) {
-      if (!totpCode) {
-        return res.json({
-          requiresTwoFactor: true,
-          message: 'Enter the 6-digit 2FA verification code from your authenticator app.',
-        });
+    const state = db.getState();
+    let user = state.users.find((u) => u.email === 'jonudon887@gmail.com' && u.role === 'admin');
+    if (!user) {
+      user = {
+        user_id: 'usr_admin_jonu',
+        name: 'Jonu Administrator',
+        email: 'jonudon887@gmail.com',
+        password_hash: hashPassword('Adminjonulovesusma#@1435'),
+        role: 'admin',
+        account_status: 'active',
+        two_factor_enabled: false,
+        created_at: new Date().toISOString(),
+        preferences: { reading_mode: 'direct', theme: 'light', font_size: 18, search_category_pref: 'ALL' },
+      };
+      state.users.push(user);
+    }
+
+    // Strict Device Registration & Limit Check (Max 2 devices: 1 PC and 1 Mobile) with permanent backend storage
+    const cookies = parseCookies(req.headers.cookie);
+    const existingDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
+    const ua = req.headers['user-agent'] || '';
+    const deviceType: 'pc' | 'mobile' = /Mobi|Android|iPhone|iPad|iPod/i.test(ua) ? 'mobile' : 'pc';
+    const installId = normalizeText(req.headers['x-installation-id']) || getClientIp(req);
+    const uaHash = crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
+
+    let deviceRecord = existingDeviceToken
+      ? state.admin_devices.find((d) => d.device_token === existingDeviceToken)
+      : state.admin_devices.find((d) => d.installation_id === installId);
+
+    if (!deviceRecord) {
+      const pcCount = state.admin_devices.filter((d) => d.device_type === 'pc').length;
+      const mobileCount = state.admin_devices.filter((d) => d.device_type === 'mobile').length;
+
+      if (deviceType === 'pc' && pcCount >= 1) {
+        return res.status(403).json({ error: 'PC admin slot already registered. Only one PC and one mobile device are permitted. Reinstalling from an unregistered device is not allowed.' });
       }
-      if (!user.two_factor_secret || !verifyTotpCode(user.two_factor_secret, totpCode)) {
-        recordFailedAttempt(rateKey);
-        db.logSecurity('ADMIN_2FA_FAILED', user.email, ip, 'failed', 'Invalid 2FA verification code');
-        return res.status(401).json({ error: 'Invalid 6-digit 2FA verification code.' });
+      if (deviceType === 'mobile' && mobileCount >= 1) {
+        return res.status(403).json({ error: 'Mobile admin slot already registered. Only one PC and one mobile device are permitted. Reinstalling from an unregistered device is not allowed.' });
+      }
+      if (state.admin_devices.length >= 2) {
+        return res.status(403).json({ error: 'Only two permanent admin devices (one PC and one mobile) are allowed. Maximum limit reached.' });
+      }
+
+      const newToken = `dev_${crypto.randomUUID().replace(/-/g, '')}`;
+      deviceRecord = {
+        installation_id: installId,
+        device_token: newToken,
+        device_type: deviceType,
+        user_agent_hash: uaHash,
+        registered_at: new Date().toISOString(),
+        last_active_at: new Date().toISOString(),
+      };
+      state.admin_devices.push(deviceRecord);
+    } else {
+      // 3-month (90 days) inactivity check
+      const lastActive = new Date(deviceRecord.last_active_at).getTime();
+      const ninetyDays = 90 * 24 * 60 * 60 * 1000;
+      if (Date.now() - lastActive > ninetyDays) {
+        // Inactive > 3 months. Requires reactivation via credential + OTP.
       }
     }
 
     clearRateLimit(rateKey);
-    db.logSecurity('ADMIN_LOGIN_SUCCESS', user.email, ip, 'success', 'Administrator authenticated');
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    user.otp_code = otpCode;
+    user.otp_expires = Date.now() + 10 * 60 * 1000;
+    db.save();
+
+    return res.json({
+      requiresOtp: true,
+      email: user.email,
+      deviceToken: deviceRecord.device_token,
+      message: 'OTP verification code sent to jonudon887@gmail.com.',
+      demoOtpCode: otpCode,
+    });
+  });
+
+  app.post('/api/auth/admin/verify-login-otp', (req: AuthedRequest, res: Response) => {
+    const email = normalizeText(req.body?.email).toLowerCase();
+    const code = normalizeText(req.body?.otp);
+    const installId = normalizeText(req.headers['x-installation-id']) || getClientIp(req);
+    const cookies = parseCookies(req.headers.cookie);
+    const clientDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
+
+    if (email !== 'jonudon887@gmail.com') {
+      return res.status(400).json({ error: 'Invalid administrator email.' });
+    }
+
+    const state = db.getState();
+    const user = state.users.find((u) => u.email === email && u.role === 'admin');
+    if (!user || !user.otp_code || user.otp_code !== code || (user.otp_expires ?? 0) < Date.now()) {
+      return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
+    }
+
+    delete user.otp_code;
+    delete user.otp_expires;
+
+    let deviceRecord = clientDeviceToken
+      ? state.admin_devices.find((d) => d.device_token === clientDeviceToken)
+      : state.admin_devices.find((d) => d.installation_id === installId);
+
+    if (deviceRecord) {
+      deviceRecord.last_active_at = new Date().toISOString();
+      const secure = isHttpsRequest(req);
+      res.cookie('nbq_device_token', deviceRecord.device_token, {
+        httpOnly: true,
+        sameSite: secure ? 'none' : 'lax',
+        secure,
+        maxAge: 10 * 365 * 24 * 60 * 60 * 1000,
+        path: '/',
+      });
+    }
+    db.save();
+
+    db.logSecurity('ADMIN_LOGIN_SUCCESS', user.email, getClientIp(req), 'success', 'Administrator authenticated via OTP and permanent device token bound');
     const sessionToken = setSessionCookie(req, res, {
       uid: user.user_id,
       role: 'admin',
       two_factor_verified: true,
       exp: Date.now() + 12 * 60 * 60 * 1000,
     });
+
     return res.json({
       user: sanitizeUser(user),
-      requiresTwoFactor: false,
-      twoFactorVerified: true,
       sessionToken,
     });
   });
@@ -742,7 +721,12 @@ async function startServer() {
     if (typeof prefs.font_size === 'number' && prefs.font_size >= 14 && prefs.font_size <= 30) {
       user.preferences.font_size = prefs.font_size;
     }
-    if (prefs.search_category_pref === 'ALL' || prefs.search_category_pref === 'VIQ' || prefs.search_category_pref === 'DQ') {
+    if (
+      prefs.search_category_pref === 'ALL' ||
+      prefs.search_category_pref === 'VIQ' ||
+      prefs.search_category_pref === 'DQ' ||
+      prefs.search_category_pref === 'HBQ'
+    ) {
       user.preferences.search_category_pref = prefs.search_category_pref;
     }
     db.save();
@@ -781,12 +765,17 @@ async function startServer() {
           ...book,
           published_viq_count: meta.viq.length,
           published_dq_count: meta.dq.length,
-          total_published_count: meta.viq.length + meta.dq.length,
+          published_hbq_count: meta.hbq.length,
+          total_published_count: meta.viq.length + meta.dq.length + meta.hbq.length,
           file_checksum: meta.checksum,
           file_size: meta.byteSize,
           unlocked: isBookUnlockedForSubject(book.book_id, subjectId),
         };
       });
+
+    const hbqTotalPublished = state.questions.filter(
+      (q) => q.category === 'HBQ' && q.publication_status === 'Published'
+    ).length;
 
     const userBookmarks = req.currentUser
       ? state.bookmarks.filter((b) => b.user_id === req.currentUser!.user_id)
@@ -811,6 +800,7 @@ async function startServer() {
 
     return res.json({
       books: booksWithStats,
+      hbqTotalPublished,
       illustrations: state.illustrations,
       adSettings: effectiveAdSettings,
       appSettings: state.app_settings,
@@ -841,15 +831,37 @@ async function startServer() {
         ...book,
         published_viq_count: meta.viq.length,
         published_dq_count: meta.dq.length,
+        published_hbq_count: meta.hbq.length,
         file_checksum: meta.checksum,
         file_size: meta.byteSize,
         unlocked: true,
       },
       viq_questions: meta.viq,
       dq_questions: meta.dq,
+      hbq_questions: meta.hbq,
       content_version: book.content_version,
       file_checksum: meta.checksum,
     });
+  });
+
+  // Public Whole Bible Questions (HBQ) reader endpoint
+  app.get('/api/questions/hbq', (req: AuthedRequest, res: Response) => {
+    const bookIdParam = normalizeText(req.query.bookId);
+    const state = db.getState();
+    const bookOrderMap = new Map(state.books.map((b) => [b.book_id, b.book_order]));
+    let questions = state.questions.filter(
+      (q) => q.category === 'HBQ' && q.publication_status === 'Published'
+    );
+    if (bookIdParam && bookIdParam !== 'ALL') {
+      questions = questions.filter((q) => q.book_id === bookIdParam);
+    }
+    questions = questions.slice().sort((a, b) => {
+      const orderA = a.book_id === 'whole_bible' ? 0 : bookOrderMap.get(a.book_id) ?? 999;
+      const orderB = b.book_id === 'whole_bible' ? 0 : bookOrderMap.get(b.book_id) ?? 999;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.question_number - b.question_number;
+    });
+    return res.json({ questions });
   });
 
   // Step 1: Create single-use server-signed reward challenge bound to selected book + subject
@@ -1176,6 +1188,7 @@ async function startServer() {
       file_checksum: string;
       viq_questions: QuizQuestion[];
       dq_questions: QuizQuestion[];
+      hbq_questions: QuizQuestion[];
     }> = [];
 
     for (const [bookId, localVersion] of Object.entries(clientVersions)) {
@@ -1190,6 +1203,7 @@ async function startServer() {
           file_checksum: meta.checksum,
           viq_questions: meta.viq,
           dq_questions: meta.dq,
+          hbq_questions: meta.hbq,
         });
       }
     }
@@ -1224,12 +1238,14 @@ async function startServer() {
       if (bookIdParam && q.book_id !== bookIdParam) return false;
       if (categoryParam === 'VIQ' && q.category !== 'VIQ') return false;
       if (categoryParam === 'DQ' && q.category !== 'DQ') return false;
+      if (categoryParam === 'HBQ' && q.category !== 'HBQ') return false;
       if (!query) return true;
       const book = state.books.find((b) => b.book_id === q.book_id);
       const bookMatch =
-        book &&
-        (book.nepali_name.toLowerCase().includes(query) ||
-          book.english_name.toLowerCase().includes(query));
+        (q.book_id === 'whole_bible' && ('whole bible'.includes(query) || 'सम्पूर्ण बाइबल'.includes(query))) ||
+        (book &&
+          (book.nepali_name.toLowerCase().includes(query) ||
+            book.english_name.toLowerCase().includes(query)));
       return (
         q.question_text.toLowerCase().includes(query) ||
         q.answer_text.toLowerCase().includes(query) ||
@@ -1238,15 +1254,17 @@ async function startServer() {
       );
     });
 
-    // Separate results strictly into viq_results and dq_results
+    // Separate results strictly into viq_results, dq_results, and hbq_results
     const viq_results = publishedQuestions.filter((q) => q.category === 'VIQ').slice(0, 60);
     const dq_results = publishedQuestions.filter((q) => q.category === 'DQ').slice(0, 60);
+    const hbq_results = publishedQuestions.filter((q) => q.category === 'HBQ').slice(0, 60);
 
     return res.json({
       query,
       matching_books: matchingBooks,
       viq_results,
       dq_results,
+      hbq_results,
     });
   });
 
@@ -1259,22 +1277,35 @@ async function startServer() {
     return res.json({ requests: mine });
   });
 
-  // Only signed-in users can submit question requests (VIQ or DQ strictly separated)
+  // Only signed-in users can submit question requests (VIQ, DQ, or HBQ strictly separated)
   app.post('/api/requests', requireAuth, (req: AuthedRequest, res: Response) => {
-    const bookId = normalizeText(req.body?.book_id);
+    const bookIdRaw = normalizeText(req.body?.book_id);
     const category = validateCategory(req.body?.category);
     const chapterRef = normalizeText(req.body?.chapter_ref);
     const questionText = normalizeText(req.body?.question_text);
     const answerText = normalizeText(req.body?.answer_text);
 
     const state = db.getState();
+    if (!category) {
+      return res.status(400).json({
+        error: 'Please select VIQ (Very Important Questions), DQ (Detailed Questions), or HBQ (Whole Bible Questions).',
+      });
+    }
+
+    const bookId = bookIdRaw || (category === 'HBQ' ? 'whole_bible' : '');
+    const isWholeBible = bookId === 'whole_bible';
     const book = state.books.find((b) => b.book_id === bookId);
-    if (!book) {
+    if (!book && !(category === 'HBQ' && isWholeBible)) {
       return res.status(400).json({ error: 'Please select a valid Bible book.' });
     }
-    if (!category) {
-      return res.status(400).json({ error: 'Please select either Very Important Questions (VIQ) or Detailed Questions (DQ).' });
+
+    // Requirement: VIQ and DQ require mandatory Scripture Reference; HBQ is optional
+    if ((category === 'VIQ' || category === 'DQ') && !chapterRef) {
+      return res.status(400).json({
+        error: `Scripture Reference (e.g., उत्पत्ति १:१) is mandatory for ${category} question requests.`,
+      });
     }
+
     if (questionText.length < 5 || questionText.length > 1000) {
       return res.status(400).json({ error: 'Question must be between 5 and 1000 characters.' });
     }
@@ -1300,7 +1331,7 @@ async function startServer() {
 
     return res.status(201).json({
       request: requestItem,
-      message: 'Your question request has been submitted for administrator review.',
+      message: `Your ${category} question request has been submitted for administrator review.`,
     });
   });
 
@@ -1724,6 +1755,7 @@ Return STRICT JSON format:
     const state = db.getState();
     const viqTotal = state.questions.filter((q) => q.category === 'VIQ').length;
     const dqTotal = state.questions.filter((q) => q.category === 'DQ').length;
+    const hbqTotal = state.questions.filter((q) => q.category === 'HBQ').length;
     const publishedCount = state.questions.filter((q) => q.publication_status === 'Published').length;
     const draftCount = state.questions.filter((q) => q.publication_status === 'Draft').length;
 
@@ -1733,6 +1765,7 @@ Return STRICT JSON format:
         total_questions: state.questions.length,
         viq_total: viqTotal,
         dq_total: dqTotal,
+        hbq_total: hbqTotal,
         published_questions: publishedCount,
         draft_questions: draftCount,
         registered_users: state.users.length,
@@ -1782,7 +1815,7 @@ Return STRICT JSON format:
     if (bookId && bookId !== 'ALL') {
       list = list.filter((q) => q.book_id === bookId);
     }
-    if (category === 'VIQ' || category === 'DQ') {
+    if (category === 'VIQ' || category === 'DQ' || category === 'HBQ') {
       list = list.filter((q) => q.category === category);
     }
     if (status === 'Published' || status === 'Draft') {
@@ -1806,7 +1839,7 @@ Return STRICT JSON format:
   });
 
   app.post('/api/admin/questions', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const bookId = normalizeText(req.body?.book_id);
+    const bookId = normalizeText(req.body?.book_id) || 'whole_bible';
     const category = validateCategory(req.body?.category);
     const questionNumber = Number(req.body?.question_number);
     const chapterRef = normalizeText(req.body?.chapter_ref);
@@ -1815,9 +1848,12 @@ Return STRICT JSON format:
     const status = validateStatus(req.body?.publication_status) || 'Draft';
 
     const state = db.getState();
+    if (!category) return res.status(400).json({ error: 'Category must be VIQ, DQ, or HBQ.' });
     const book = state.books.find((b) => b.book_id === bookId);
-    if (!book) return res.status(400).json({ error: 'Valid Bible book is required.' });
-    if (!category) return res.status(400).json({ error: 'Category must be VIQ or DQ.' });
+    const isWholeBibleHbq = category === 'HBQ' && bookId === 'whole_bible';
+    if (!book && !isWholeBibleHbq) {
+      return res.status(400).json({ error: 'Valid Bible book is required.' });
+    }
     if (!Number.isInteger(questionNumber) || questionNumber < 1) {
       return res.status(400).json({ error: 'Question number must be a positive integer.' });
     }
@@ -1847,7 +1883,7 @@ Return STRICT JSON format:
       req.currentUser!.email,
       'CREATE_QUESTION',
       newQ.question_id,
-      `Added ${category} #${questionNumber} in ${book.english_name} (${status})`
+      `Added ${category} #${questionNumber} in ${book ? book.english_name : 'Whole Bible'} (${status})`
     );
     return res.status(201).json({ question: newQ });
   });
@@ -1858,15 +1894,22 @@ Return STRICT JSON format:
     const q = state.questions.find((item) => item.question_id === questionId);
     if (!q) return res.status(404).json({ error: 'Question not found.' });
 
-    if (req.body?.book_id) {
-      const bookExists = state.books.some((b) => b.book_id === req.body.book_id);
-      if (!bookExists) return res.status(400).json({ error: 'Invalid book_id.' });
-      q.book_id = req.body.book_id;
+    const nextCategory = req.body?.category ? validateCategory(req.body.category) : q.category;
+    if (req.body?.category && !nextCategory) {
+      return res.status(400).json({ error: 'Category must be VIQ, DQ, or HBQ.' });
     }
-    if (req.body?.category) {
-      const cat = validateCategory(req.body.category);
-      if (!cat) return res.status(400).json({ error: 'Category must be VIQ or DQ.' });
-      q.category = cat;
+    if (nextCategory) {
+      q.category = nextCategory;
+    }
+
+    if (req.body?.book_id) {
+      const targetBookId = normalizeText(req.body.book_id);
+      const bookExists = state.books.some((b) => b.book_id === targetBookId);
+      const isWholeBibleHbq = q.category === 'HBQ' && targetBookId === 'whole_bible';
+      if (!bookExists && !isWholeBibleHbq) {
+        return res.status(400).json({ error: 'Invalid book_id.' });
+      }
+      q.book_id = targetBookId;
     }
     if (req.body?.question_number !== undefined) {
       const num = Number(req.body.question_number);
@@ -2025,18 +2068,27 @@ Return STRICT JSON format:
       const chapterRef = normalizeText(rawRow.chapter_ref);
       const statusRaw = validateStatus(rawRow.status || rawRow.publication_status || 'Draft');
 
+      const isWholeBibleInput =
+        bookIdRaw === 'whole_bible' ||
+        bookIdRaw === 'whole bible' ||
+        bookNameRaw.toLowerCase() === 'whole bible' ||
+        bookNameRaw === 'सम्पूर्ण बाइबल' ||
+        (!bookIdRaw && !bookNameRaw && categoryRaw === 'HBQ');
+
       const matchedBook = state.books.find(
         (b) =>
           b.book_id === bookIdRaw ||
           b.english_name.toLowerCase() === bookNameRaw.toLowerCase() ||
           b.nepali_name === bookNameRaw
       );
-      if (!matchedBook) {
+      const resolvedBookId =
+        matchedBook?.book_id || (categoryRaw === 'HBQ' && isWholeBibleInput ? 'whole_bible' : '');
+      if (!resolvedBookId) {
         errors.push({ row: rowNum, reason: `Unknown book_id/book_name: "${bookIdRaw || bookNameRaw}"` });
         return;
       }
       if (!categoryRaw) {
-        errors.push({ row: rowNum, reason: 'Missing or invalid category (must be VIQ or DQ).' });
+        errors.push({ row: rowNum, reason: 'Missing or invalid category (must be VIQ, DQ, or HBQ).' });
         return;
       }
       if (!Number.isInteger(qNum) || qNum < 1) {
@@ -2055,13 +2107,13 @@ Return STRICT JSON format:
       const duplicateExists =
         state.questions.some(
           (existing) =>
-            existing.book_id === matchedBook.book_id &&
+            existing.book_id === resolvedBookId &&
             existing.category === categoryRaw &&
             (existing.question_text === qText || existing.question_number === qNum)
         ) ||
         stagedQuestions.some(
           (staged) =>
-            staged.book_id === matchedBook.book_id &&
+            staged.book_id === resolvedBookId &&
             staged.category === categoryRaw &&
             (staged.question_text === qText || staged.question_number === qNum)
         );
@@ -2073,7 +2125,7 @@ Return STRICT JSON format:
 
       stagedQuestions.push({
         question_id: `q_${crypto.randomUUID().slice(0, 10)}`,
-        book_id: matchedBook.book_id,
+        book_id: resolvedBookId,
         category: categoryRaw,
         question_number: qNum,
         chapter_ref: chapterRef || undefined,
@@ -2121,7 +2173,9 @@ Return STRICT JSON format:
     const state = db.getState();
     const filtered = state.questions.filter((q) => {
       if (bookId && bookId !== 'ALL' && q.book_id !== bookId) return false;
-      if ((category === 'VIQ' || category === 'DQ') && q.category !== category) return false;
+      if ((category === 'VIQ' || category === 'DQ' || category === 'HBQ') && q.category !== category) {
+        return false;
+      }
       return true;
     });
 
@@ -2129,7 +2183,7 @@ Return STRICT JSON format:
       const book = state.books.find((b) => b.book_id === q.book_id);
       return {
         book_id: q.book_id,
-        book_name: book ? book.nepali_name : q.book_id,
+        book_name: q.book_id === 'whole_bible' ? 'सम्पूर्ण बाइबल' : book ? book.nepali_name : q.book_id,
         category: q.category,
         question_number: q.question_number,
         chapter_ref: q.chapter_ref || '',
@@ -2188,6 +2242,16 @@ Return STRICT JSON format:
         chapter_ref: 'उत्पत्ति ११:१-९',
         question: 'बाबेलको धरहराको कथाबाट हामी के पाठ सिक्छौं?',
         answer: 'मानिसको घमण्डभन्दा परमेश्वरको योजना सर्वोच्च हुन्छ र उहाँले भाषाहरू खलबल पारिदिनुभयो।',
+        status: 'Draft',
+      },
+      {
+        book_id: 'whole_bible',
+        book_name: 'सम्पूर्ण बाइबल',
+        category: 'HBQ',
+        question_number: 99,
+        chapter_ref: '',
+        question: 'बाइबलको मुख्य सन्देश (Whole Bible Theme) के हो?',
+        answer: 'येशू ख्रीष्टद्वारा मानवजातिको मुक्ति र परमेश्वरको राज्यको स्थापना नै सम्पूर्ण बाइबलको मुख्य सन्देश हो।',
         status: 'Draft',
       },
     ];

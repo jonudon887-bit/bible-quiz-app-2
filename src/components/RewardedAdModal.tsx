@@ -83,15 +83,18 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
         book: BibleBook;
         viq_questions: QuizQuestion[];
         dq_questions: QuizQuestion[];
+        hbq_questions?: QuizQuestion[];
         content_version: number;
         file_checksum: string;
       }>(`/api/books/${book.book_id}/questions`);
 
+      const hbqList = data.hbq_questions || [];
       setDownloadProgress(65);
       const valid = await verifyBundleChecksum(
         book.book_id,
         data.viq_questions,
         data.dq_questions,
+        hbqList,
         data.file_checksum
       );
       if (!valid) {
@@ -105,6 +108,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
         downloaded_at: new Date().toISOString(),
         viq_questions: data.viq_questions,
         dq_questions: data.dq_questions,
+        hbq_questions: hbqList,
       });
 
       const firebaseUid = auth.currentUser?.uid;
@@ -258,7 +262,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
               {book.english_name} <span className="font-nepali">({book.nepali_name})</span>
             </h3>
             <p className="text-xs text-stone-500 dark:text-slate-400 tabular-nums">
-              Version v{book.content_version} · ~{sizeKb} KB · VIQ {book.published_viq_count ?? 0} / DQ {book.published_dq_count ?? 0}
+              Version v{book.content_version} · ~{sizeKb} KB · VIQ {book.published_viq_count ?? 0} / DQ {book.published_dq_count ?? 0} / HBQ {book.published_hbq_count ?? 0}
             </p>
           </div>
           <button
@@ -352,7 +356,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
                 <div>
                   <div className="text-sm font-semibold">Saved for Offline Reading</div>
                   <div className="text-xs text-stone-600 dark:text-slate-300">
-                    Checksum verified. Both VIQ and DQ questions are now stored locally.
+                    Checksum verified. VIQ, DQ, and HBQ questions are now stored locally.
                   </div>
                 </div>
               </div>

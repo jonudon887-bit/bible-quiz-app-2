@@ -72,10 +72,11 @@ export const BookReader: React.FC<BookReaderProps> = ({
   onAskAiAboutBook,
   onRecordHistory,
 }) => {
-  // VIQ and DQ remain strictly separated
+  // VIQ, DQ, and HBQ remain strictly separated
   const [activeCategory, setActiveCategory] = useState<QuestionCategory>('VIQ');
   const [viqQuestions, setViqQuestions] = useState<QuizQuestion[]>([]);
   const [dqQuestions, setDqQuestions] = useState<QuizQuestion[]>([]);
+  const [hbqQuestions, setHbqQuestions] = useState<QuizQuestion[]>([]);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [offlineSource, setOfflineSource] = useState(false);
@@ -158,6 +159,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
       if (localBundle && !cancelled) {
         setViqQuestions(localBundle.viq_questions);
         setDqQuestions(localBundle.dq_questions);
+        setHbqQuestions(localBundle.hbq_questions || []);
         setOfflineSource(true);
         setLoading(false);
       }
@@ -167,14 +169,17 @@ export const BookReader: React.FC<BookReaderProps> = ({
           const data = await apiRequest<{
             viq_questions: QuizQuestion[];
             dq_questions: QuizQuestion[];
+            hbq_questions?: QuizQuestion[];
             content_version: number;
             file_checksum: string;
           }>(`/api/books/${book.book_id}/questions`);
           if (cancelled) return;
+          const hbqList = data.hbq_questions || [];
           const valid = await verifyBundleChecksum(
             book.book_id,
             data.viq_questions,
             data.dq_questions,
+            hbqList,
             data.file_checksum
           );
           if (valid) {
@@ -185,6 +190,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
               downloaded_at: new Date().toISOString(),
               viq_questions: data.viq_questions,
               dq_questions: data.dq_questions,
+              hbq_questions: hbqList,
             });
             const uid = auth.currentUser?.uid;
             if (uid && auth.currentUser?.emailVerified) {
@@ -199,6 +205,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
           }
           setViqQuestions(data.viq_questions);
           setDqQuestions(data.dq_questions);
+          setHbqQuestions(hbqList);
           setOfflineSource(false);
           setNeedsUnlock(false);
         } catch (err) {
@@ -219,7 +226,11 @@ export const BookReader: React.FC<BookReaderProps> = ({
       if (!cancelled) {
         setLoading(false);
         const totalChapters = getBookChapterCount(book.book_id);
-        const loadedQuestions = [...(localBundle?.viq_questions || []), ...(localBundle?.dq_questions || [])];
+        const loadedQuestions = [
+          ...(localBundle?.viq_questions || []),
+          ...(localBundle?.dq_questions || []),
+          ...(localBundle?.hbq_questions || []),
+        ];
         const autoChapters =
           readingMode === 'direct'
             ? extractChaptersFromQuestions(loadedQuestions, totalChapters)
@@ -245,7 +256,12 @@ export const BookReader: React.FC<BookReaderProps> = ({
     return null;
   }, [completedSet, totalChapters]);
 
-  const activeQuestions = activeCategory === 'VIQ' ? viqQuestions : dqQuestions;
+  const activeQuestions =
+    activeCategory === 'VIQ'
+      ? viqQuestions
+      : activeCategory === 'DQ'
+      ? dqQuestions
+      : hbqQuestions;
 
   const toggleReveal = (q: QuizQuestion) => {
     const willReveal = !revealedIds.has(q.question_id);
@@ -418,8 +434,8 @@ export const BookReader: React.FC<BookReaderProps> = ({
         )}
       </div>
 
-      {/* STRICT SEPARATION: VIQ vs DQ Category Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {/* STRICT SEPARATION: VIQ vs DQ vs HBQ Category Tabs */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button
           type="button"
           onClick={() => {
@@ -432,12 +448,12 @@ export const BookReader: React.FC<BookReaderProps> = ({
               : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:border-stone-300 dark:hover:border-slate-700'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-amber-800 dark:text-amber-300">
-              Very Important Questions (VIQ)
+              Very Important (VIQ)
             </span>
-            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400">
-              {viqQuestions.length} Questions
+            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400 shrink-0">
+              {viqQuestions.length} Qs
             </span>
           </div>
           <p className="mt-1 text-xs text-stone-600 dark:text-slate-400">
@@ -457,16 +473,41 @@ export const BookReader: React.FC<BookReaderProps> = ({
               : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:border-stone-300 dark:hover:border-slate-700'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-sky-800 dark:text-sky-300">
               Detailed Questions (DQ)
             </span>
-            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400">
-              {dqQuestions.length} Questions
+            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400 shrink-0">
+              {dqQuestions.length} Qs
             </span>
           </div>
           <p className="mt-1 text-xs text-stone-600 dark:text-slate-400">
-            Detailed Bible story questions covering events, people &amp; biblical context.
+            Detailed Bible story questions covering events, people &amp; context.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveCategory('HBQ');
+            onRecordHistory(book, 'HBQ');
+          }}
+          className={`p-4 rounded-xl border text-left transition-colors ${
+            activeCategory === 'HBQ'
+              ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-600 text-stone-900 dark:text-slate-100'
+              : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:border-stone-300 dark:hover:border-slate-700'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
+              Whole Bible (HBQ)
+            </span>
+            <span className="text-xs font-mono-tabular text-stone-500 dark:text-slate-400 shrink-0">
+              {hbqQuestions.length} Qs
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-stone-600 dark:text-slate-400">
+            Whole Bible study questions connected to {book.english_name}.
           </p>
         </button>
       </div>
@@ -507,7 +548,13 @@ export const BookReader: React.FC<BookReaderProps> = ({
         <div className="p-10 rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 text-center space-y-3">
           <CheckCircle2 className="w-8 h-8 text-stone-400 mx-auto" />
           <div className="text-base font-medium text-stone-900 dark:text-slate-100">
-            No published {activeCategory === 'VIQ' ? 'Very Important Questions' : 'Detailed Questions'} yet for {book.english_name}
+            No published{' '}
+            {activeCategory === 'VIQ'
+              ? 'Very Important Questions'
+              : activeCategory === 'DQ'
+              ? 'Detailed Questions'
+              : 'Whole Bible Questions (HBQ)'}{' '}
+            yet for {book.english_name}
           </div>
           <p className="text-sm text-stone-500 dark:text-slate-400 max-w-md mx-auto">
             Administrators can add or import {activeCategory} questions in the CMS, or signed-in members can submit a question request for review.
@@ -533,7 +580,12 @@ export const BookReader: React.FC<BookReaderProps> = ({
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1.5 flex-1">
                     <div className="text-xs text-stone-500 dark:text-slate-400 tabular-nums">
-                      {q.category === 'VIQ' ? 'VIQ · Very Important' : 'DQ · Detailed Story'} · #{q.question_number}
+                      {q.category === 'VIQ'
+                        ? 'VIQ · Very Important'
+                        : q.category === 'DQ'
+                        ? 'DQ · Detailed Story'
+                        : 'HBQ · Whole Bible'}{' '}
+                      · #{q.question_number}
                       {q.chapter_ref ? ` · ${q.chapter_ref}` : ''}
                     </div>
                     <h3

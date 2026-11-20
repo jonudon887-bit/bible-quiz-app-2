@@ -127,10 +127,21 @@ export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle 
       req.onsuccess = () => resolve(req.result as OfflineBookBundle | undefined);
       req.onerror = () => reject(req.error);
     });
-    if (res) return res;
+    if (res) {
+      return {
+        ...res,
+        hbq_questions: res.hbq_questions || [],
+      };
+    }
   } catch {
     const raw = localStorage.getItem(`nbq_offline_${bookId}`);
-    if (raw) return JSON.parse(raw) as OfflineBookBundle;
+    if (raw) {
+      const parsed = JSON.parse(raw) as OfflineBookBundle;
+      return {
+        ...parsed,
+        hbq_questions: parsed.hbq_questions || [],
+      };
+    }
   }
 
   // Genesis is always bundled offline immediately on first install
@@ -141,6 +152,9 @@ export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle 
     const genDq = INITIAL_QUESTIONS.filter(
       (q) => q.book_id === 'genesis' && q.category === 'DQ' && q.publication_status === 'Published'
     );
+    const genHbq = INITIAL_QUESTIONS.filter(
+      (q) => q.book_id === 'genesis' && q.category === 'HBQ' && q.publication_status === 'Published'
+    );
     const bundle: OfflineBookBundle = {
       book_id: 'genesis',
       content_version: 1,
@@ -148,6 +162,7 @@ export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle 
       downloaded_at: new Date().toISOString(),
       viq_questions: genViq,
       dq_questions: genDq,
+      hbq_questions: genHbq,
     };
     await saveOfflineBook(bundle);
     return bundle;
@@ -164,11 +179,15 @@ export async function listOfflineBooks(): Promise<OfflineBookBundle[]> {
       req.onsuccess = () => resolve((req.result as OfflineBookBundle[]) || []);
       req.onerror = () => reject(req.error);
     });
-    if (!items.some((b) => b.book_id === 'genesis')) {
+    const normalized = items.map((b) => ({
+      ...b,
+      hbq_questions: b.hbq_questions || [],
+    }));
+    if (!normalized.some((b) => b.book_id === 'genesis')) {
       const gen = await getOfflineBook('genesis');
-      if (gen) return [gen, ...items];
+      if (gen) return [gen, ...normalized];
     }
-    return items;
+    return normalized;
   } catch {
     const gen = await getOfflineBook('genesis');
     return gen ? [gen] : [];
@@ -194,6 +213,7 @@ export async function verifyBundleChecksum(
   bookId: string,
   viq: OfflineBookBundle['viq_questions'],
   dq: OfflineBookBundle['dq_questions'],
+  hbq: OfflineBookBundle['hbq_questions'] = [],
   expectedChecksum: string
 ): Promise<boolean> {
   if (!expectedChecksum || !crypto?.subtle) return true;
@@ -202,6 +222,7 @@ export async function verifyBundleChecksum(
       book_id: bookId,
       viq: viq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
       dq: dq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
+      hbq: (hbq || []).map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
     });
     const encoded = new TextEncoder().encode(payload);
     const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
