@@ -157,9 +157,9 @@ export const BookReader: React.FC<BookReaderProps> = ({
       setLoading(true);
       const localBundle = await getOfflineBook(book.book_id);
       if (localBundle && !cancelled) {
-        setViqQuestions(localBundle.viq_questions);
-        setDqQuestions(localBundle.dq_questions);
-        setHbqQuestions(localBundle.hbq_questions || []);
+        setViqQuestions(Array.isArray(localBundle.viq_questions) ? localBundle.viq_questions : []);
+        setDqQuestions(Array.isArray(localBundle.dq_questions) ? localBundle.dq_questions : []);
+        setHbqQuestions(Array.isArray(localBundle.hbq_questions) ? localBundle.hbq_questions : []);
         setOfflineSource(true);
         setLoading(false);
       }
@@ -167,18 +167,20 @@ export const BookReader: React.FC<BookReaderProps> = ({
       if (isOnline) {
         try {
           const data = await apiRequest<{
-            viq_questions: QuizQuestion[];
-            dq_questions: QuizQuestion[];
+            viq_questions?: QuizQuestion[];
+            dq_questions?: QuizQuestion[];
             hbq_questions?: QuizQuestion[];
             content_version: number;
             file_checksum: string;
           }>(`/api/books/${book.book_id}/questions`);
           if (cancelled) return;
-          const hbqList = data.hbq_questions || [];
+          const viqList = Array.isArray(data?.viq_questions) ? data.viq_questions : [];
+          const dqList = Array.isArray(data?.dq_questions) ? data.dq_questions : [];
+          const hbqList = Array.isArray(data?.hbq_questions) ? data.hbq_questions : [];
           const valid = await verifyBundleChecksum(
             book.book_id,
-            data.viq_questions,
-            data.dq_questions,
+            viqList,
+            dqList,
             hbqList,
             data.file_checksum
           );
@@ -188,8 +190,8 @@ export const BookReader: React.FC<BookReaderProps> = ({
               content_version: data.content_version,
               file_checksum: data.file_checksum,
               downloaded_at: new Date().toISOString(),
-              viq_questions: data.viq_questions,
-              dq_questions: data.dq_questions,
+              viq_questions: viqList,
+              dq_questions: dqList,
               hbq_questions: hbqList,
             });
             const uid = auth.currentUser?.uid;
@@ -203,8 +205,8 @@ export const BookReader: React.FC<BookReaderProps> = ({
               }).catch(() => {});
             }
           }
-          setViqQuestions(data.viq_questions);
-          setDqQuestions(data.dq_questions);
+          setViqQuestions(viqList);
+          setDqQuestions(dqList);
           setHbqQuestions(hbqList);
           setOfflineSource(false);
           setNeedsUnlock(false);
@@ -227,9 +229,9 @@ export const BookReader: React.FC<BookReaderProps> = ({
         setLoading(false);
         const totalChapters = getBookChapterCount(book.book_id);
         const loadedQuestions = [
-          ...(localBundle?.viq_questions || []),
-          ...(localBundle?.dq_questions || []),
-          ...(localBundle?.hbq_questions || []),
+          ...(Array.isArray(localBundle?.viq_questions) ? localBundle.viq_questions : []),
+          ...(Array.isArray(localBundle?.dq_questions) ? localBundle.dq_questions : []),
+          ...(Array.isArray(localBundle?.hbq_questions) ? localBundle.hbq_questions : []),
         ];
         const autoChapters =
           readingMode === 'direct'
@@ -247,7 +249,9 @@ export const BookReader: React.FC<BookReaderProps> = ({
   }, [book.book_id, book.unlocked, book.content_version]);
 
   const totalChapters = getBookChapterCount(book.book_id);
-  const completedChapters = historyItem?.completed_chapters || [];
+  const completedChapters = Array.isArray(historyItem?.completed_chapters)
+    ? historyItem.completed_chapters
+    : [];
   const completedSet = useMemo(() => new Set(completedChapters), [completedChapters]);
   const nextUnreadChapter = useMemo(() => {
     for (let c = 1; c <= totalChapters; c++) {
@@ -256,12 +260,13 @@ export const BookReader: React.FC<BookReaderProps> = ({
     return null;
   }, [completedSet, totalChapters]);
 
-  const activeQuestions =
+  const rawActiveQuestions =
     activeCategory === 'VIQ'
       ? viqQuestions
       : activeCategory === 'DQ'
       ? dqQuestions
       : hbqQuestions;
+  const activeQuestions = Array.isArray(rawActiveQuestions) ? rawActiveQuestions : [];
 
   const toggleReveal = (q: QuizQuestion) => {
     const willReveal = !revealedIds.has(q.question_id);

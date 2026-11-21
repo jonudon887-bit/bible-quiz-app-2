@@ -1774,7 +1774,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span>Dual AI Providers &amp; Zero-Budget Monitor</span>
                 </h1>
                 <p className="text-xs text-stone-500 dark:text-slate-400">
-                  Primary Google Gemini + Backup OpenRouter (:free only). API secrets remain server-side only and are never exposed.
+                  Primary FreeLLMAPI + Secondary Google Gemini &amp; OpenRouter (:free only). API secrets remain server-side only and are never exposed.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1814,7 +1814,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
               {aiStatusSnapshot && (
                 <div className="text-xs font-mono-tabular px-2.5 py-1 rounded-md bg-white/80 dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300">
-                  Primary: {aiStatusSnapshot.primaryProvider} → Backup: {aiStatusSnapshot.backupProvider}
+                  Primary: {aiStatusSnapshot.primaryProvider} → Secondary:{' '}
+                  {(aiStatusSnapshot.secondaryProviders || [aiStatusSnapshot.backupProvider]).join(', ')}
                 </div>
               )}
             </div>
@@ -1822,13 +1823,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {aiStatusSnapshot && (
               <>
                 {/* Provider Status Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Primary Gemini */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Primary FreeLLMAPI */}
+                  {aiStatusSnapshot.providers.freellmapi && (
+                    <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                            {aiStatusSnapshot.primaryProvider === 'freellmapi' ? 'Primary Provider' : 'Secondary Provider'}
+                          </span>
+                          <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
+                            FreeLLMAPI Router
+                          </h2>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
+                            aiStatusSnapshot.providers.freellmapi.status === 'ready'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : aiStatusSnapshot.providers.freellmapi.status === 'unconfigured'
+                              ? 'bg-stone-100 text-stone-700 dark:bg-slate-800 dark:text-slate-300'
+                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          }`}
+                        >
+                          {aiStatusSnapshot.providers.freellmapi.status}
+                        </span>
+                      </div>
+                      <div className="text-xs space-y-1.5 text-stone-600 dark:text-slate-300">
+                        <div>
+                          Key Configured:{' '}
+                          <span className="font-semibold">
+                            {aiStatusSnapshot.providers.freellmapi.configured ? 'Yes (Server Secret)' : 'No'}
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          Endpoint:{' '}
+                          <span className="font-mono-tabular font-semibold text-stone-900 dark:text-slate-100">
+                            {aiStatusSnapshot.providers.freellmapi.baseUrl}
+                          </span>
+                        </div>
+                        <div>
+                          Active Model:{' '}
+                          <span className="font-mono-tabular font-semibold text-stone-900 dark:text-slate-100">
+                            {aiStatusSnapshot.providers.freellmapi.activeModel}
+                          </span>
+                        </div>
+                        <div className="flex gap-4 pt-1 font-mono-tabular">
+                          <span>Req: {aiStatusSnapshot.providers.freellmapi.requests}</span>
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            OK: {aiStatusSnapshot.providers.freellmapi.successes}
+                          </span>
+                          <span className="text-red-600 dark:text-red-400">
+                            Err: {aiStatusSnapshot.providers.freellmapi.errors}
+                          </span>
+                        </div>
+                        {aiStatusSnapshot.providers.freellmapi.lastError && (
+                          <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-[11px]">
+                            Last Error: {aiStatusSnapshot.providers.freellmapi.lastError}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Google Gemini */}
                   <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
-                          {aiStatusSnapshot.primaryProvider === 'gemini' ? 'Primary Provider' : 'Backup Provider'}
+                          {aiStatusSnapshot.primaryProvider === 'gemini' ? 'Primary Provider' : 'Secondary Provider'}
                         </span>
                         <h2 className="text-base font-bold text-stone-900 dark:text-slate-100">
                           Google Gemini API (Free Tier)
@@ -2027,16 +2089,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-xs font-medium">Primary AI Provider</span>
                 <select
                   value={appForm.ai_provider}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const val = e.target.value;
                     setAppForm((p) => ({
                       ...p,
-                      ai_provider: e.target.value === 'openrouter' ? 'openrouter' : 'gemini',
-                    }))
-                  }
+                      ai_provider:
+                        val === 'gemini' || val === 'openrouter' ? val : 'freellmapi',
+                    }));
+                  }}
                   className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-mono-tabular"
                 >
-                  <option value="gemini">Google Gemini (Primary) → OpenRouter (:free Backup)</option>
-                  <option value="openrouter">OpenRouter (:free Primary) → Google Gemini (Backup)</option>
+                  <option value="freellmapi">FreeLLMAPI (Primary) → Gemini &amp; OpenRouter (Secondary)</option>
+                  <option value="gemini">Google Gemini (Primary) → OpenRouter &amp; FreeLLMAPI (Secondary)</option>
+                  <option value="openrouter">OpenRouter (:free Primary) → Gemini &amp; FreeLLMAPI (Secondary)</option>
                 </select>
               </label>
               <label className="block space-y-1">
@@ -2048,14 +2113,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-mono-tabular"
                 >
-                  <option value="gemini-4-hydrogen">gemini-4-hydrogen (Default Free Flash)</option>
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast Free Lite)</option>
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (External AI Studio Free)</option>
-                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (External AI Studio Lite)</option>
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Default Fast Free Lite)</option>
+                  <option value="gemini-4-hydrogen">gemini-4-hydrogen (Free Flash 4 Hydrogen)</option>
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="text-xs font-medium">OpenRouter Free Backup Model (Must end with :free)</span>
+                <span className="text-xs font-medium">OpenRouter Free Secondary Model</span>
                 <select
                   value={appForm.openrouter_model}
                   onChange={(e) =>
@@ -2063,10 +2126,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   }
                   className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-mono-tabular"
                 >
-                  <option value="google/gemma-3-27b-it:free">google/gemma-3-27b-it:free</option>
-                  <option value="meta-llama/llama-3.3-70b-instruct:free">meta-llama/llama-3.3-70b-instruct:free</option>
-                  <option value="mistralai/mistral-small-3.1-24b-instruct:free">mistralai/mistral-small-3.1-24b-instruct:free</option>
-                  <option value="qwen/qwen3-14b:free">qwen/qwen3-14b:free</option>
+                  <option value="openrouter/free">openrouter/free (Auto Free Router)</option>
+                  <option value="google/gemma-4-31b-it:free">google/gemma-4-31b-it:free</option>
+                  <option value="google/gemma-4-26b-a4b-it:free">google/gemma-4-26b-a4b-it:free</option>
+                  <option value="nvidia/nemotron-3.5-super-vl:free">nvidia/nemotron-3.5-super-vl:free</option>
+                  <option value="baidu/ernie-5.5-flash-preview:free">baidu/ernie-5.5-flash-preview:free</option>
                 </select>
               </label>
               <label className="block space-y-1">

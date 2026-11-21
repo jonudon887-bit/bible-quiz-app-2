@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import type {
   ActivityLog,
   AdSettings,
+  AiProviderId,
   AppSettings,
   BibleBook,
   BibleIllustration,
@@ -101,19 +102,21 @@ const DEFAULT_AD_SETTINGS: AdSettings = {
 };
 
 export const DEFAULT_OPENROUTER_FREE_MODELS = [
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'google/gemma-3-27b-it:free',
-  'mistralai/mistral-small-3.1-24b-instruct:free',
-  'qwen/qwen-2.5-72b-instruct:free',
-  'deepseek/deepseek-r1-0528:free',
+  'openrouter/free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'baidu/ernie-5.5-flash-preview:free',
 ];
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   app_name: 'Nepali Bible Quiz App',
   registration_enabled: true,
   ai_assistant_enabled: true,
-  ai_provider: 'gemini',
-  gemini_model: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+  ai_provider: 'freellmapi',
+  freellmapi_model: process.env.FREELLMAPI_MODEL || 'auto',
+  gemini_model: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
   openrouter_model: process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_FREE_MODELS[0],
   openrouter_free_models: [...DEFAULT_OPENROUTER_FREE_MODELS],
   support_email: 'support@nepalibiblequiz.org',
@@ -246,12 +249,15 @@ function createInitialState(): DatabaseState {
 }
 
 export interface EnvValidationReport {
+  freellmapiApiKeyConfigured: boolean;
+  freellmapiBaseUrl: string;
+  freellmapiModel: string;
   geminiApiKeyConfigured: boolean;
   geminiModel: string;
   openrouterApiKeyConfigured: boolean;
   openrouterModel: string;
-  primaryProvider: 'gemini' | 'openrouter';
-  backupProvider: 'gemini' | 'openrouter';
+  primaryProvider: AiProviderId;
+  backupProvider: AiProviderId;
   allowPaidModels: false;
   sessionSecretConfigured: boolean;
   adminEnvConfigured: boolean;
@@ -260,8 +266,26 @@ export interface EnvValidationReport {
 
 export function validateEnvironmentConfig(): EnvValidationReport {
   const warnings: string[] = [];
+  const rawFreellmKey = (process.env.FREELLMAPI_API_KEY || '').trim();
+  const freellmapiApiKeyConfigured = Boolean(
+    rawFreellmKey && rawFreellmKey !== 'MY_FREELLMAPI_API_KEY'
+  );
+  const freellmapiBaseUrl = (process.env.FREELLMAPI_BASE_URL || 'http://localhost:3001/v1')
+    .trim()
+    .replace(/\/+$/, '');
+  const freellmapiModel = (process.env.FREELLMAPI_MODEL || 'auto').trim() || 'auto';
+  if (!freellmapiApiKeyConfigured) {
+    warnings.push('FREELLMAPI_API_KEY is not configured.');
+  }
+
   const rawKey = (process.env.GEMINI_API_KEY || '').trim();
-  const geminiApiKeyConfigured = Boolean(rawKey && rawKey !== 'MY_GEMINI_API_KEY');
+  const rawBackupKey = (process.env.GEMINI_BACKUP_API_KEY || '').trim();
+  const geminiApiKeyConfigured = Boolean(
+    (rawKey && rawKey !== 'MY_GEMINI_API_KEY' && !rawKey.startsWith('freellmapi-')) ||
+      (rawBackupKey &&
+        rawBackupKey !== 'MY_GEMINI_API_KEY' &&
+        !rawBackupKey.startsWith('freellmapi-'))
+  );
   if (!geminiApiKeyConfigured) {
     warnings.push('GEMINI_API_KEY is missing or still set to placeholder.');
   }
@@ -269,22 +293,28 @@ export function validateEnvironmentConfig(): EnvValidationReport {
   const rawModel = (process.env.GEMINI_MODEL || '').trim();
   const validModel = rawModel && /^[a-zA-Z0-9._-]+$/.test(rawModel);
   if (rawModel && !validModel) {
-    warnings.push('GEMINI_MODEL format is invalid; falling back to gemini-4-hydrogen.');
+    warnings.push('GEMINI_MODEL format is invalid; falling back to gemini-3.1-flash-lite.');
   }
-  const geminiModel = validModel ? rawModel : 'gemini-4-hydrogen';
+  const normalizedEnvGemini =
+    validModel &&
+    rawModel.toLowerCase() !== 'gemini-2.5-flash' &&
+    rawModel.toLowerCase() !== 'gemini-2.5-flash-lite'
+      ? rawModel
+      : 'gemini-3.1-flash-lite';
+  const geminiModel = normalizedEnvGemini;
 
   const rawOrKey = (process.env.OPENROUTER_API_KEY || '').trim();
   const openrouterApiKeyConfigured = Boolean(
     rawOrKey && rawOrKey !== 'MY_OPENROUTER_API_KEY'
   );
   if (!openrouterApiKeyConfigured) {
-    warnings.push('OPENROUTER_API_KEY is not configured; backup OpenRouter fallback unavailable until set.');
+    warnings.push('OPENROUTER_API_KEY is not configured; OpenRouter secondary fallback unavailable until set.');
   }
 
   const rawOrModel = (process.env.OPENROUTER_MODEL || '').trim();
   let openrouterModel = DEFAULT_OPENROUTER_FREE_MODELS[0];
   if (rawOrModel) {
-    if (rawOrModel.endsWith(':free')) {
+    if (rawOrModel === 'openrouter/free' || rawOrModel.endsWith(':free')) {
       openrouterModel = rawOrModel;
     } else {
       warnings.push(
@@ -293,12 +323,17 @@ export function validateEnvironmentConfig(): EnvValidationReport {
     }
   }
 
-  const primaryProvider: 'gemini' | 'openrouter' =
-    (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase() === 'openrouter'
+  const rawPrimary = (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase();
+  const primaryProvider: AiProviderId =
+    rawPrimary === 'gemini' || rawPrimary === 'openrouter' || rawPrimary === 'freellmapi'
+      ? (rawPrimary as AiProviderId)
+      : 'freellmapi';
+  const backupProvider: AiProviderId =
+    primaryProvider === 'freellmapi'
+      ? 'gemini'
+      : primaryProvider === 'gemini'
       ? 'openrouter'
       : 'gemini';
-  const backupProvider: 'gemini' | 'openrouter' =
-    primaryProvider === 'gemini' ? 'openrouter' : 'gemini';
 
   if ((process.env.AI_ALLOW_PAID_MODELS || '').trim().toLowerCase() === 'true') {
     warnings.push('AI_ALLOW_PAID_MODELS=true was ignored because zero-budget free-models-only mode is enforced.');
@@ -329,6 +364,9 @@ export function validateEnvironmentConfig(): EnvValidationReport {
   }
 
   return {
+    freellmapiApiKeyConfigured,
+    freellmapiBaseUrl,
+    freellmapiModel,
     geminiApiKeyConfigured,
     geminiModel,
     openrouterApiKeyConfigured,
@@ -365,13 +403,48 @@ class BibleDatabase {
         ...DEFAULT_APP_SETTINGS,
         ...(parsed.app_settings || {}),
       } as AppSettings;
-      if (process.env.GEMINI_MODEL && /^[a-zA-Z0-9._-]+$/.test(process.env.GEMINI_MODEL.trim())) {
-        mergedAppSettings.gemini_model = process.env.GEMINI_MODEL.trim();
+      // Migrate legacy DB defaults cleanly so FreeLLMAPI becomes primary provider and unavailable Gemini 2.5 models upgrade
+      let settingsMigrated = false;
+      if (!parsed.app_settings || !('freellmapi_model' in parsed.app_settings)) {
+        mergedAppSettings.ai_provider = 'freellmapi';
+        mergedAppSettings.freellmapi_model = (process.env.FREELLMAPI_MODEL || 'auto').trim() || 'auto';
+        settingsMigrated = true;
       }
-      if (process.env.OPENROUTER_MODEL && process.env.OPENROUTER_MODEL.trim().endsWith(':free')) {
+      if (
+        !mergedAppSettings.gemini_model ||
+        mergedAppSettings.gemini_model === 'gemini-2.5-flash' ||
+        mergedAppSettings.gemini_model === 'gemini-2.5-flash-lite'
+      ) {
+        mergedAppSettings.gemini_model = 'gemini-3.1-flash-lite';
+        settingsMigrated = true;
+      }
+      if (
+        mergedAppSettings.ai_provider !== 'freellmapi' &&
+        mergedAppSettings.ai_provider !== 'gemini' &&
+        mergedAppSettings.ai_provider !== 'openrouter'
+      ) {
+        mergedAppSettings.ai_provider = 'freellmapi';
+        settingsMigrated = true;
+      }
+      if (process.env.GEMINI_MODEL && /^[a-zA-Z0-9._-]+$/.test(process.env.GEMINI_MODEL.trim())) {
+        const envGm = process.env.GEMINI_MODEL.trim();
+        mergedAppSettings.gemini_model =
+          envGm === 'gemini-2.5-flash' || envGm === 'gemini-2.5-flash-lite'
+            ? 'gemini-3.1-flash-lite'
+            : envGm;
+      }
+      if (
+        process.env.OPENROUTER_MODEL &&
+        (process.env.OPENROUTER_MODEL.trim() === 'openrouter/free' ||
+          process.env.OPENROUTER_MODEL.trim().endsWith(':free'))
+      ) {
         mergedAppSettings.openrouter_model = process.env.OPENROUTER_MODEL.trim();
       }
-      if (!mergedAppSettings.openrouter_model || !mergedAppSettings.openrouter_model.endsWith(':free')) {
+      if (
+        !mergedAppSettings.openrouter_model ||
+        (mergedAppSettings.openrouter_model !== 'openrouter/free' &&
+          !mergedAppSettings.openrouter_model.endsWith(':free'))
+      ) {
         mergedAppSettings.openrouter_model = DEFAULT_OPENROUTER_FREE_MODELS[0];
       }
       if (
@@ -380,12 +453,14 @@ class BibleDatabase {
       ) {
         mergedAppSettings.openrouter_free_models = [...DEFAULT_OPENROUTER_FREE_MODELS];
       } else {
-        mergedAppSettings.openrouter_free_models = mergedAppSettings.openrouter_free_models.filter(
-          (m) => typeof m === 'string' && m.trim().endsWith(':free')
+        mergedAppSettings.openrouter_free_models = Array.from(
+          new Set([
+            ...DEFAULT_OPENROUTER_FREE_MODELS,
+            ...mergedAppSettings.openrouter_free_models.filter(
+              (m) => typeof m === 'string' && (m.trim() === 'openrouter/free' || m.trim().endsWith(':free'))
+            ),
+          ])
         );
-        if (mergedAppSettings.openrouter_free_models.length === 0) {
-          mergedAppSettings.openrouter_free_models = [...DEFAULT_OPENROUTER_FREE_MODELS];
-        }
       }
       const users = Array.isArray(parsed.users) ? parsed.users : base.users;
       ensurePermanentAdmin(users);
@@ -415,7 +490,7 @@ class BibleDatabase {
         mergedAppSettings.about_text = DEFAULT_APP_SETTINGS.about_text;
       }
 
-      return {
+      const loadedState: DatabaseState = {
         ...base,
         ...parsed,
         questions: loadedQuestions,
@@ -434,6 +509,10 @@ class BibleDatabase {
           ? parsed.verified_ssv_transactions
           : [],
       };
+      if (settingsMigrated) {
+        this.writeStateToDisk(loadedState);
+      }
+      return loadedState;
     } catch {
       const initial = createInitialState();
       this.writeStateToDisk(initial);

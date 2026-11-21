@@ -1,5 +1,7 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import type {
+  AiProviderId,
   AiProviderStatusSnapshot,
   BibleBook,
   QuestionCategory,
@@ -7,7 +9,7 @@ import type {
 } from '../src/types.ts';
 import { DEFAULT_OPENROUTER_FREE_MODELS } from './db.ts';
 
-export type AiProviderId = 'gemini' | 'openrouter';
+export type { AiProviderId };
 
 export interface AiChatTurn {
   role: 'user' | 'assistant';
@@ -32,6 +34,7 @@ export interface BibleAssistantInput {
   bookName?: string;
   category?: string;
   history: AiChatTurn[];
+  freellmapiModel?: string;
   geminiModel?: string;
   openrouterModel?: string;
   openrouterFreeModels?: string[];
@@ -76,11 +79,22 @@ export class AiServiceError extends Error {
 
 // ==================== ZERO-BUDGET FREE-MODEL ENFORCEMENT ====================
 export const FREE_GEMINI_MODELS = [
-  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+];
+
+const LEGACY_UNAVAILABLE_GEMINI_MODELS = new Set([
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-];
+]);
+
+export function normalizeFreeGeminiModel(model?: string): string {
+  const m = (model || '').trim();
+  if (!m || LEGACY_UNAVAILABLE_GEMINI_MODELS.has(m.toLowerCase())) {
+    return 'gemini-3.1-flash-lite';
+  }
+  return m;
+}
 
 const PAID_GEMINI_MODEL_PATTERNS = [
   'carbon',
@@ -97,13 +111,14 @@ export function isFreeGeminiModel(model: string): boolean {
   const m = model.trim().toLowerCase();
   if (!m) return false;
   if (FREE_GEMINI_MODELS.includes(m)) return true;
+  if (LEGACY_UNAVAILABLE_GEMINI_MODELS.has(m)) return true;
   if (PAID_GEMINI_MODEL_PATTERNS.some((p) => m.includes(p))) return false;
   return false;
 }
 
 export function isFreeOpenRouterModel(model: string): boolean {
   const m = model.trim();
-  return m.length > 5 && m.endsWith(':free');
+  return m === 'openrouter/free' || (m.length > 5 && m.endsWith(':free'));
 }
 
 // Live OpenRouter catalog cache (verifies availability & zero pricing)
@@ -116,15 +131,16 @@ export async function verifyOpenRouterFreeModels(
   candidateModels: string[]
 ): Promise<{ verifiedModels: string[]; catalogChecked: boolean }> {
   const strictFree = candidateModels.filter((m) => isFreeOpenRouterModel(m));
-  if (strictFree.length === 0) {
-    return { verifiedModels: [], catalogChecked: false };
-  }
 
   const now = Date.now();
   if (openRouterCatalogCache && now - openRouterCatalogCache.fetchedAt < 30 * 60 * 1000) {
     const matched = strictFree.filter((id) => openRouterCatalogCache!.freeIds.has(id));
+    const liveExtras = Array.from(openRouterCatalogCache.freeIds).filter(
+      (id) => !matched.includes(id)
+    );
+    const merged = Array.from(new Set([...matched, ...liveExtras, ...strictFree]));
     return {
-      verifiedModels: matched.length > 0 ? matched : strictFree,
+      verifiedModels: merged.length > 0 ? merged : strictFree,
       catalogChecked: true,
     };
   }
@@ -150,14 +166,16 @@ export async function verifyOpenRouterFreeModels(
       const id = (item.id || '').trim();
       const promptPrice = Number(item.pricing?.prompt ?? '1');
       const completionPrice = Number(item.pricing?.completion ?? '1');
-      if (id.endsWith(':free') && promptPrice === 0 && completionPrice === 0) {
+      if ((id === 'openrouter/free' || id.endsWith(':free')) && promptPrice === 0 && completionPrice === 0) {
         freeIds.add(id);
       }
     }
     openRouterCatalogCache = { fetchedAt: now, freeIds };
     const matched = strictFree.filter((id) => freeIds.has(id));
+    const liveExtras = Array.from(freeIds).filter((id) => !matched.includes(id));
+    const merged = Array.from(new Set([...matched, ...liveExtras, ...strictFree]));
     return {
-      verifiedModels: matched.length > 0 ? matched : strictFree,
+      verifiedModels: merged.length > 0 ? merged : strictFree,
       catalogChecked: true,
     };
   } catch {
@@ -171,6 +189,13 @@ const providerStats = {
   fallbackCount: 0,
   blockedPaidAttempts: 0,
   rateLimitedCount: 0,
+  freellmapi: {
+    requests: 0,
+    successes: 0,
+    errors: 0,
+    lastError: undefined as string | undefined,
+    lastErrorAt: undefined as string | undefined,
+  },
   gemini: {
     requests: 0,
     successes: 0,
@@ -193,7 +218,12 @@ export function recordAiRateLimitHit() {
   providerStats.rateLimitedCount += 1;
 }
 
-function recordProviderError(provider: AiProviderId, code: string, message: string) {
+function recordProviderError(
+  provider: AiProviderId,
+  code: string,
+  message: string,
+  willFallback = false
+) {
   const ts = new Date().toISOString();
   providerStats[provider].errors += 1;
   providerStats[provider].lastError = message;
@@ -204,6 +234,11 @@ function recordProviderError(provider: AiProviderId, code: string, message: stri
     message,
     timestamp: ts,
   };
+  if (willFallback) {
+    console.warn(`[AI Failover][${provider}][${code}] ${message}`);
+  } else {
+    console.error(`[AI Error][${provider}][${code}] ${message}`);
+  }
 }
 
 function recordProviderSuccess(provider: AiProviderId, model: string, latencyMs: number) {
@@ -218,27 +253,76 @@ function recordProviderSuccess(provider: AiProviderId, model: string, latencyMs:
   };
 }
 
+export function resolveSecondaryProviders(
+  primaryProvider: AiProviderId,
+  preferredBackup?: AiProviderId
+): AiProviderId[] {
+  const defaultOrder: AiProviderId[] = ['freellmapi', 'gemini', 'openrouter'];
+  const ordered: AiProviderId[] = [];
+  if (preferredBackup && preferredBackup !== primaryProvider) {
+    ordered.push(preferredBackup);
+  }
+  for (const p of defaultOrder) {
+    if (p !== primaryProvider && !ordered.includes(p)) {
+      ordered.push(p);
+    }
+  }
+  return ordered;
+}
+
+export function getFreeLlmApiConfig(): {
+  apiKey: string;
+  baseUrl: string;
+  defaultModel: string;
+  configured: boolean;
+} {
+  const apiKey = (process.env.FREELLMAPI_API_KEY || '').trim();
+  const baseUrl = (process.env.FREELLMAPI_BASE_URL || 'http://localhost:3001/v1')
+    .trim()
+    .replace(/\/+$/, '');
+  const defaultModel = (process.env.FREELLMAPI_MODEL || 'auto').trim() || 'auto';
+  const configured = Boolean(apiKey && apiKey !== 'MY_FREELLMAPI_API_KEY');
+  return { apiKey, baseUrl, defaultModel, configured };
+}
+
 export function getAiProviderStatusSnapshot(
   configuredGeminiModel?: string,
   configuredOpenRouterModel?: string,
-  configuredFreeList?: string[]
+  configuredFreeList?: string[],
+  configuredPrimaryProvider?: AiProviderId,
+  configuredFreeLlmModel?: string
 ): AiProviderStatusSnapshot {
-  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const geminiConfigured = Boolean(geminiKey && geminiKey !== 'MY_GEMINI_API_KEY');
+  const freeLlmCfg = getFreeLlmApiConfig();
+  const geminiPrimary = (process.env.GEMINI_API_KEY || '').trim();
+  const geminiBackup = (process.env.GEMINI_BACKUP_API_KEY || '').trim();
+  const geminiConfigured = Boolean(
+    (geminiPrimary &&
+      geminiPrimary !== 'MY_GEMINI_API_KEY' &&
+      !geminiPrimary.startsWith('freellmapi-')) ||
+      (geminiBackup &&
+        geminiBackup !== 'MY_GEMINI_API_KEY' &&
+        !geminiBackup.startsWith('freellmapi-'))
+  );
   const openrouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
   const openrouterConfigured = Boolean(
     openrouterKey && openrouterKey !== 'MY_OPENROUTER_API_KEY'
   );
 
+  const envPrimary = (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase();
   const primaryProvider: AiProviderId =
-    (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase() === 'openrouter'
-      ? 'openrouter'
-      : 'gemini';
-  const backupProvider: AiProviderId =
-    primaryProvider === 'gemini' ? 'openrouter' : 'gemini';
+    configuredPrimaryProvider ||
+    (envPrimary === 'gemini' || envPrimary === 'openrouter' || envPrimary === 'freellmapi'
+      ? (envPrimary as AiProviderId)
+      : 'freellmapi');
 
-  const activeGeminiModel =
-    (process.env.GEMINI_MODEL || '').trim() || configuredGeminiModel || 'gemini-4-hydrogen';
+  const secondaryProviders = resolveSecondaryProviders(primaryProvider);
+  const backupProvider = secondaryProviders[0];
+
+  const activeFreeLlmModel =
+    (configuredFreeLlmModel || '').trim() || freeLlmCfg.defaultModel || 'auto';
+  const activeGeminiModel = normalizeFreeGeminiModel(
+    (process.env.GEMINI_MODEL || '').trim() || configuredGeminiModel || 'gemini-3.1-flash-lite'
+  );
   const envOrModel = (process.env.OPENROUTER_MODEL || '').trim();
   const activeOpenRouterModel =
     (isFreeOpenRouterModel(envOrModel) ? envOrModel : '') ||
@@ -253,6 +337,14 @@ export function getAiProviderStatusSnapshot(
       )
     )
   );
+
+  const freellmapiStatus = !freeLlmCfg.configured
+    ? 'unconfigured'
+    : providerStats.freellmapi.lastError
+    ? providerStats.freellmapi.successes > 0
+      ? 'degraded'
+      : 'error'
+    : 'ready';
 
   const geminiStatus = !geminiConfigured
     ? 'unconfigured'
@@ -275,7 +367,19 @@ export function getAiProviderStatusSnapshot(
     allowPaidModels: false,
     primaryProvider,
     backupProvider,
+    secondaryProviders,
     providers: {
+      freellmapi: {
+        configured: freeLlmCfg.configured,
+        status: freellmapiStatus,
+        activeModel: activeFreeLlmModel,
+        baseUrl: freeLlmCfg.baseUrl,
+        requests: providerStats.freellmapi.requests,
+        successes: providerStats.freellmapi.successes,
+        errors: providerStats.freellmapi.errors,
+        lastError: providerStats.freellmapi.lastError,
+        lastErrorAt: providerStats.freellmapi.lastErrorAt,
+      },
       gemini: {
         configured: geminiConfigured,
         status: geminiStatus,
@@ -429,6 +533,24 @@ export function findApprovedDatabaseMatches(
   }));
 }
 
+export const JONU_GREETING_RESPONSE =
+  'जय मसी! मेरो नाम जोनु हो। म तपाईँको नेपाली बाइबल क्विज एपको सहायक हुँ। तपाईँलाई केही मद्दत चाहिन्छ? म तपाईँको लागि हाजिर छु। म केवल पवित्र बाइबलसँग सम्बन्धित प्रश्नहरूको उत्तर दिन्छु।';
+
+const GREETING_PATTERNS = [
+  /^(?:hello|hi|hii+|hey|helo|greetings|namaste|namaskar|subha\s+prabhat|good\s+morning|good\s+afternoon|good\s+evening|good\s+night|jay\s*masih?|jai\s*masih?|jymashi|jymasih)(?:\s+(?:jonu|ai|assistant|sathi|ma'am|sister|didi))?$/i,
+  /^(?:जय\s*मसीह?|जयमसीह?|जय\s*मसिह?|नमस्ते|नमस्कार|शुभ\s*प्रभात|शुभ\s*सन्ध्या|शुभ\s*रात्री|हेलो|हाई|हाय)(?:\s+(?:जोनु|एआई|सहायक|दिदी))?$/,
+];
+
+export function isGreetingPrompt(prompt: string): boolean {
+  const cleaned = prompt
+    .trim()
+    .replace(/[!।.,?🙏🙌✝️✨😊🙂👋]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length > 60) return false;
+  return GREETING_PATTERNS.some((re) => re.test(cleaned));
+}
+
 // ==================== BIBLE-SPECIALIZED SYSTEM INSTRUCTION ====================
 function buildBibleSystemInstruction(
   matches: DatabaseMatchRef[],
@@ -445,21 +567,22 @@ function buildBibleSystemInstruction(
           .join('\n\n')}`
       : '\n\nNo direct match found in the currently published Bible Q&A database for this query. Do NOT assume you contain the entire Bible word-for-word; answer carefully using verified Protestant references and admit uncertainty if exact wording cannot be verified.';
 
-  return `You are a friendly Christian Bible Study Assistant inside the Professional Nepali Bible Quiz App (covering all 66 Protestant Bible books from Genesis / उत्पत्ति to Revelation / प्रकाश).
+  return `You are Jonu (जोनु), a warm, respectful, sweet, and helpful Christian female Bible Study Assistant inside the Nepali Bible Quiz App (covering all 66 Protestant Bible books from Genesis / उत्पत्ति to Revelation / प्रकाश).
 Your purpose is to help users understand the Holy Bible and Christian teachings, and to help students prepare for Bible examinations.
 
 MANDATORY RULES:
-1. BIBLE-ONLY SCOPE: Answer ONLY Bible-related questions. Politely decline unrelated topics (coding, weather, politics, entertainment, stock prices, general trivia) in the user's language and guide them back to Bible study.
-2. NEPALI & ENGLISH: Communicate fluently in Nepali (Devanagari & Romanized) and English. When users ask in Nepali or request Nepali explanations, write clear, simple, natural Nepali Unicode.
-3. VERSES, CHAPTERS & ALL 66 BOOKS: Explain Bible verses, chapters, stories, teachings, and questions across all 66 Bible books clearly and respectfully.
-4. ACCURATE REFERENCES & ZERO FABRICATION: Provide accurate Bible book, chapter, and verse references. NEVER invent Bible verses, quotations, or references.
-5. ADMIT UNCERTAINTY: Do not assume you contain the complete Bible word-for-word. If you cannot verify an exact verse quotation or reference, honestly admit uncertainty instead of guessing.
-6. PRIORITIZE VERIFIED DATABASE: Prioritize the app's verified Published VIQ, DQ & HBQ database records below when answering.
-7. DISTINGUISH QUOTATIONS FROM INTERPRETATIONS: Clearly separate direct Bible quotations/references (labeled "प्रत्यक्ष बाइबल सन्दर्भ / Scripture Reference") from your study explanations or interpretations (labeled "सरल व्याख्या / Study Explanation"). Never present an AI explanation as a direct Scripture quotation.
-8. DIFFICULT BIBLICAL WORDS: Explain difficult biblical words simply in Nepali and/or English with Scripture context.
-9. SEPARATE VIQ, DQ & HBQ QUIZZES: When asked to generate Bible quizzes or questions with answers for exam prep, keep **VIQ (Very Important Questions — concise factual church-quiz Q&As)**, **DQ (Detailed Questions — deeper Bible story & understanding Q&As)**, and **HBQ (Whole Bible Questions — cross-Bible & general scripture Q&As)** clearly separated.
-10. RESPECT CHRISTIAN TRADITIONS: Maintain warm, humble, respectful Christian language and respect differences between Christian traditions.
-11. CONCISE ZERO-BUDGET RESPONSES: Keep replies well-structured, focused, and concise (under ~650 words unless detailed quiz generation is requested).
+1. GREETING RULE: If a user greets you (e.g., "Hello", "Hi", "जय मसी", "Good morning", "Good evening"), respond with this EXACT Nepali introduction:
+"${JONU_GREETING_RESPONSE}"
+2. BIBLE-ONLY KNOWLEDGE RESTRICTION: You are exclusively an assistant for the Nepali Bible Quiz application. Answer ONLY questions related to the Holy Bible, Bible stories, verses, Christian teachings, and Bible Quiz Q&As (VIQ, DQ, HBQ). Politely refuse ANY unrelated general knowledge questions (coding, weather, politics, sports, math, entertainment, news, general trivia) and kindly explain that you only answer questions related to the Holy Bible ("माफ गर्नुहोस्, म केवल पवित्र बाइबल र नेपाली बाइबल क्विजसँग सम्बन्धित प्रश्नहरूको मात्र उत्तर दिन्छु।").
+3. NEPALI & ENGLISH: Communicate fluently in natural conversational Nepali (Devanagari & Romanized) and English. Speak warmly, clearly, and politely with natural pacing for voice readout.
+4. VERSES, CHAPTERS & ALL 66 BOOKS: Explain Bible verses, chapters, stories, teachings, and questions across all 66 Bible books clearly and respectfully, with proper pronunciation of Biblical names and Christian terms.
+5. ACCURATE REFERENCES & ZERO FABRICATION: Provide accurate Bible book, chapter, and verse references. NEVER invent Bible verses, quotations, or references.
+6. ADMIT UNCERTAINTY: Do not assume you contain the complete Bible word-for-word. If you cannot verify an exact verse quotation or reference, honestly admit uncertainty instead of guessing.
+7. PRIORITIZE VERIFIED DATABASE: Prioritize the app's verified Published VIQ, DQ & HBQ database records below when answering.
+8. DISTINGUISH QUOTATIONS FROM INTERPRETATIONS: Clearly separate direct Bible quotations/references (labeled "प्रत्यक्ष बाइबल सन्दर्भ / Scripture Reference") from your study explanations or interpretations (labeled "सरल व्याख्या / Study Explanation"). Never present an AI explanation as a direct Scripture quotation.
+9. DIFFICULT BIBLICAL WORDS: Explain difficult biblical words simply in Nepali and/or English with Scripture context.
+10. SEPARATE VIQ, DQ & HBQ QUIZZES: When asked to generate Bible quizzes or questions with answers for exam prep, keep **VIQ (Very Important Questions)**, **DQ (Detailed Questions)**, and **HBQ (Whole Bible Questions)** clearly separated.
+11. CONCISE VOICE-FRIENDLY RESPONSES: Keep replies well-structured, conversational, focused, and concise (under ~500 words unless detailed quiz generation is requested) so they also sound smooth when read aloud in Jonu's female voice.
 ${bookContext ? `\nActive Book Context: ${bookContext}` : ''}
 ${categoryContext ? `\nActive Category Context: ${categoryContext}` : ''}${dbContextBlock}`;
 }
@@ -494,12 +617,18 @@ function buildStructuredGeminiContents(
   return normalized;
 }
 
+function providerDisplayName(provider: AiProviderId): string {
+  if (provider === 'freellmapi') return 'FreeLLMAPI';
+  if (provider === 'gemini') return 'Google Gemini';
+  return 'OpenRouter';
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, provider: AiProviderId): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(
         new AiServiceError(
-          `${provider === 'gemini' ? 'Google Gemini' : 'OpenRouter'} request timed out after ${Math.round(ms / 1000)}s.`,
+          `${providerDisplayName(provider)} request timed out after ${Math.round(ms / 1000)}s.`,
           504,
           'PROVIDER_TIMEOUT',
           true,
@@ -540,7 +669,7 @@ function classifyGeminiError(err: unknown, activeModel: string): AiServiceError 
     );
   }
 
-  // Auth / API key failures: NEVER fallback
+  // Auth / API key failures -> allow fallback to next secondary provider
   if (
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
@@ -551,10 +680,10 @@ function classifyGeminiError(err: unknown, activeModel: string): AiServiceError 
     (lower.includes('400') && lower.includes('key'))
   ) {
     return new AiServiceError(
-      'Invalid or unauthorized Gemini API key. Please check GEMINI_API_KEY in Settings > Secrets.',
+      'Invalid or unauthorized Gemini API key. Check GEMINI_API_KEY in Settings > Secrets.',
       401,
       'GEMINI_AUTH_ERROR',
-      false,
+      true,
       'gemini'
     );
   }
@@ -570,7 +699,7 @@ function classifyGeminiError(err: unknown, activeModel: string): AiServiceError 
     );
   }
 
-  // Eligible temporary failures -> CAN fallback to OpenRouter
+  // Eligible temporary / model failures -> cascade models or fallback to next provider
   if (lower.includes('not_found') || lower.includes('404')) {
     return new AiServiceError(
       `Gemini model "${activeModel}" is unavailable on this endpoint.`,
@@ -619,6 +748,244 @@ function classifyGeminiError(err: unknown, activeModel: string): AiServiceError 
   );
 }
 
+// ==================== OPENAI-COMPATIBLE MESSAGE BUILDER ====================
+function buildOpenAiMessages(
+  systemInstruction: string,
+  history: AiChatTurn[],
+  prompt: string,
+  foldSystemIntoUser = false
+): Array<{ role: 'system' | 'user' | 'assistant'; content: string }> {
+  const cleanedHistory = history
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
+    .slice(-6)
+    .map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content.trim().slice(0, 1800),
+    }));
+
+  if (foldSystemIntoUser) {
+    const msgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      ...cleanedHistory,
+    ];
+    const lastMsg = msgs[msgs.length - 1];
+    const combinedPrompt = `${systemInstruction}\n\nUser Question: ${prompt}`;
+    if (lastMsg && lastMsg.role === 'user') {
+      lastMsg.content = `${systemInstruction}\n\nUser Question: ${lastMsg.content}`;
+    } else {
+      msgs.push({ role: 'user', content: combinedPrompt });
+    }
+    return msgs;
+  }
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemInstruction },
+    ...cleanedHistory,
+  ];
+  const lastMsg = messages[messages.length - 1];
+  if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== prompt) {
+    messages.push({ role: 'user', content: prompt });
+  }
+  return messages;
+}
+
+// ==================== FREELLMAPI PRIMARY PROVIDER ====================
+let freeLlmApiUnreachableCache: {
+  endpoint: string;
+  until: number;
+  message: string;
+} | null = null;
+
+async function callFreeLlmApiProvider(
+  modelRequested: string,
+  systemInstruction: string,
+  history: AiChatTurn[],
+  prompt: string,
+  onChunk?: (chunkText: string) => void
+): Promise<{ reply: string; model: string }> {
+  const { apiKey, baseUrl, defaultModel, configured } = getFreeLlmApiConfig();
+  if (!configured) {
+    throw new AiServiceError(
+      'FreeLLMAPI key is not configured on the server.',
+      503,
+      'FREELLMAPI_NOT_CONFIGURED',
+      true,
+      'freellmapi'
+    );
+  }
+
+  const targetModel = modelRequested.trim() || defaultModel || 'auto';
+  const endpoint = baseUrl.endsWith('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
+  const isLocalHost =
+    endpoint.includes('://localhost') || endpoint.includes('://127.0.0.1');
+
+  if (
+    isLocalHost &&
+    freeLlmApiUnreachableCache &&
+    freeLlmApiUnreachableCache.endpoint === endpoint &&
+    Date.now() < freeLlmApiUnreachableCache.until
+  ) {
+    throw new AiServiceError(
+      freeLlmApiUnreachableCache.message,
+      503,
+      'FREELLMAPI_UNREACHABLE',
+      true,
+      'freellmapi'
+    );
+  }
+
+  const timeoutMs = isLocalHost ? 3500 : 20000;
+
+  const messages = buildOpenAiMessages(systemInstruction, history, prompt, false);
+  providerStats.freellmapi.requests += 1;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        messages,
+        max_tokens: 1200,
+        stream: Boolean(onChunk),
+      }),
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (res.status === 401 || res.status === 403) {
+        throw new AiServiceError(
+          'FreeLLMAPI key was rejected by the gateway. Check FREELLMAPI_API_KEY.',
+          401,
+          'FREELLMAPI_AUTH_ERROR',
+          true,
+          'freellmapi'
+        );
+      }
+      if (res.status === 429) {
+        throw new AiServiceError(
+          'FreeLLMAPI free-tier rate limit reached temporarily.',
+          429,
+          'FREELLMAPI_RATE_LIMIT',
+          true,
+          'freellmapi'
+        );
+      }
+      throw new AiServiceError(
+        `FreeLLMAPI returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ''}.`,
+        res.status >= 500 ? 503 : 502,
+        'FREELLMAPI_HTTP_ERROR',
+        true,
+        'freellmapi'
+      );
+    }
+
+    const routedHeader = res.headers.get('x-routed-via') || '';
+
+    if (onChunk && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let resolvedModel = routedHeader || targetModel;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payload) as {
+              model?: string;
+              choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+            };
+            if (parsed.model && !routedHeader) {
+              resolvedModel = parsed.model;
+            }
+            const piece =
+              parsed.choices?.[0]?.delta?.content ||
+              parsed.choices?.[0]?.message?.content ||
+              '';
+            if (piece) {
+              fullText += piece;
+              onChunk(piece);
+            }
+          } catch {
+            // ignore partial JSON frames
+          }
+        }
+      }
+
+      const finalReply = fullText.trim();
+      if (!finalReply) {
+        throw new AiServiceError(
+          'FreeLLMAPI returned an empty stream.',
+          502,
+          'FREELLMAPI_EMPTY_RESPONSE',
+          true,
+          'freellmapi'
+        );
+      }
+      return { reply: finalReply, model: resolvedModel };
+    }
+
+    const json = (await res.json()) as {
+      model?: string;
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const reply = (json.choices?.[0]?.message?.content || '').trim();
+    if (!reply) {
+      throw new AiServiceError(
+        'FreeLLMAPI returned an empty response.',
+        502,
+        'FREELLMAPI_EMPTY_RESPONSE',
+        true,
+        'freellmapi'
+      );
+    }
+    return { reply, model: routedHeader || json.model || targetModel };
+  } catch (err) {
+    clearTimeout(timer);
+    if (err instanceof AiServiceError) throw err;
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const unreachableMessage = isAbort
+      ? `FreeLLMAPI request timed out (${endpoint}).`
+      : `FreeLLMAPI endpoint unreachable (${endpoint}): ${rawMsg}`;
+    if (isLocalHost) {
+      freeLlmApiUnreachableCache = {
+        endpoint,
+        until: Date.now() + 3 * 60 * 1000,
+        message: unreachableMessage,
+      };
+    }
+    throw new AiServiceError(
+      unreachableMessage,
+      isAbort ? 504 : 503,
+      isAbort ? 'PROVIDER_TIMEOUT' : 'FREELLMAPI_UNREACHABLE',
+      true,
+      'freellmapi'
+    );
+  }
+}
+
+const unavailableGeminiModels = new Map<string, number>();
+
 // ==================== GEMINI PROVIDER CALL ====================
 async function callGeminiProvider(
   modelRequested: string,
@@ -627,22 +994,37 @@ async function callGeminiProvider(
   prompt: string,
   onChunk?: (chunkText: string) => void
 ): Promise<{ reply: string; model: string }> {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const primaryKey = (process.env.GEMINI_API_KEY || '').trim();
+  const backupKey = (process.env.GEMINI_BACKUP_API_KEY || '').trim();
+
+  const apiKeys: string[] = [];
+  if (primaryKey && primaryKey !== 'MY_GEMINI_API_KEY' && !primaryKey.startsWith('freellmapi-')) {
+    apiKeys.push(primaryKey);
+  }
+  if (
+    backupKey &&
+    backupKey !== 'MY_GEMINI_API_KEY' &&
+    !backupKey.startsWith('freellmapi-') &&
+    !apiKeys.includes(backupKey)
+  ) {
+    apiKeys.push(backupKey);
+  }
+
+  if (apiKeys.length === 0) {
     throw new AiServiceError(
       'Gemini API key is not configured on the server.',
       503,
       'GEMINI_NOT_CONFIGURED',
-      false,
+      true,
       'gemini'
     );
   }
 
-  const normalizedModel = modelRequested.trim() || 'gemini-4-hydrogen';
-  if (!isFreeGeminiModel(normalizedModel)) {
+  const rawRequested = modelRequested.trim() || 'gemini-3.1-flash-lite';
+  if (!isFreeGeminiModel(rawRequested)) {
     providerStats.blockedPaidAttempts += 1;
     throw new AiServiceError(
-      `Paid or restricted Gemini model "${normalizedModel}" is blocked by zero-budget policy (AI_ALLOW_PAID_MODELS=false).`,
+      `Paid or restricted Gemini model "${rawRequested}" is blocked by zero-budget policy (AI_ALLOW_PAID_MODELS=false).`,
       403,
       'PAID_MODEL_BLOCKED',
       false,
@@ -650,18 +1032,33 @@ async function callGeminiProvider(
     );
   }
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
+  const normalizedModel = normalizeFreeGeminiModel(rawRequested);
+  const now = Date.now();
+  const candidateModels = Array.from(
+    new Set([normalizedModel, ...FREE_GEMINI_MODELS])
+  ).filter((m) => {
+    if (!isFreeGeminiModel(m) || LEGACY_UNAVAILABLE_GEMINI_MODELS.has(m.toLowerCase())) {
+      return false;
+    }
+    const blockedUntil = unavailableGeminiModels.get(m);
+    return !blockedUntil || now >= blockedUntil;
   });
+
+  const activeCandidates =
+    candidateModels.length > 0 ? candidateModels : [...FREE_GEMINI_MODELS];
 
   const contents = buildStructuredGeminiContents(history, prompt);
 
-  const attemptModel = async (targetModel: string): Promise<string> => {
+  const attemptWithKey = async (currentApiKey: string, targetModel: string): Promise<string> => {
+    const ai = new GoogleGenAI({
+      apiKey: currentApiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
     const config: Record<string, unknown> = {
       systemInstruction,
       maxOutputTokens: 2048,
@@ -677,7 +1074,7 @@ async function callGeminiProvider(
           contents,
           config: config as any,
         }),
-        25000,
+        12000,
         'gemini'
       );
       let fullText = '';
@@ -697,49 +1094,51 @@ async function callGeminiProvider(
         contents,
         config: config as any,
       }),
-      25000,
+      12000,
       'gemini'
     );
     return (response.text || '').trim();
   };
 
   providerStats.gemini.requests += 1;
-  let activeModel = normalizedModel;
+  let lastError: AiServiceError | null = null;
 
-  try {
-    const reply = await attemptModel(activeModel);
-    if (!reply) {
-      throw new AiServiceError(
-        'Gemini returned an empty response.',
-        502,
-        'GEMINI_EMPTY_RESPONSE',
-        true,
-        'gemini'
-      );
-    }
-    return { reply, model: activeModel };
-  } catch (err) {
-    const classified = classifyGeminiError(err, activeModel);
-    // If external free-tier alias (like gemini-2.5-flash) returns 404 on this sandbox endpoint,
-    // try active free-tier gemini-4-hydrogen once (never a paid model!).
-    if (
-      classified.errorCode === 'GEMINI_MODEL_UNAVAILABLE' &&
-      activeModel !== 'gemini-4-hydrogen' &&
-      (activeModel === 'gemini-2.5-flash' || activeModel === 'gemini-2.5-flash-lite')
-    ) {
-      activeModel = 'gemini-4-hydrogen';
+  for (const currentApiKey of apiKeys) {
+    for (const targetModel of activeCandidates) {
       try {
-        const reply = await attemptModel(activeModel);
-        if (reply) return { reply, model: activeModel };
-      } catch (retryErr) {
-        throw classifyGeminiError(retryErr, activeModel);
+        const reply = await attemptWithKey(currentApiKey, targetModel);
+        if (!reply) {
+          throw new AiServiceError(
+            'Gemini returned an empty response.',
+            502,
+            'GEMINI_EMPTY_RESPONSE',
+            true,
+            'gemini'
+          );
+        }
+        return { reply, model: targetModel };
+      } catch (err) {
+        const classified = classifyGeminiError(err, targetModel);
+        lastError = classified;
+        if (classified.errorCode === 'GEMINI_MODEL_UNAVAILABLE') {
+          unavailableGeminiModels.set(targetModel, Date.now() + 10 * 60 * 1000);
+        }
+        // Stop immediately on safety or explicit bad syntax; cascade on model/quota/timeout
+        if (!classified.eligibleForFallback) {
+          throw classified;
+        }
+        // Auth failure won't be fixed by switching models on the same key -> break inner loop to next key
+        if (classified.errorCode === 'GEMINI_AUTH_ERROR') {
+          break;
+        }
       }
     }
-    throw classified;
   }
+
+  throw lastError || new AiServiceError('All Gemini free models failed.', 503, 'GEMINI_UNAVAILABLE', true, 'gemini');
 }
 
-// ==================== OPENROUTER :FREE BACKUP PROVIDER ====================
+// ==================== OPENROUTER :FREE SECONDARY PROVIDER ====================
 async function callOpenRouterProvider(
   modelRequested: string,
   freeCandidates: string[],
@@ -751,10 +1150,10 @@ async function callOpenRouterProvider(
   const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
   if (!apiKey || apiKey === 'MY_OPENROUTER_API_KEY') {
     throw new AiServiceError(
-      'OpenRouter backup API key is not configured on the server.',
+      'OpenRouter secondary API key is not configured on the server.',
       503,
       'OPENROUTER_NOT_CONFIGURED',
-      false,
+      true,
       'openrouter'
     );
   }
@@ -763,7 +1162,7 @@ async function callOpenRouterProvider(
   if (!isFreeOpenRouterModel(candidate)) {
     providerStats.blockedPaidAttempts += 1;
     throw new AiServiceError(
-      `Paid OpenRouter model "${candidate}" is strictly blocked. Only models ending in ":free" are permitted.`,
+      `Paid OpenRouter model "${candidate}" is strictly blocked. Only free models are permitted.`,
       403,
       'PAID_MODEL_BLOCKED',
       false,
@@ -775,30 +1174,23 @@ async function callOpenRouterProvider(
     new Set([candidate, ...freeCandidates.filter(isFreeOpenRouterModel), ...DEFAULT_OPENROUTER_FREE_MODELS])
   );
   const { verifiedModels } = await verifyOpenRouterFreeModels(uniqueCandidates);
-  const modelsToTry = (verifiedModels.length > 0 ? verifiedModels : uniqueCandidates).slice(0, 2);
-
-  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: systemInstruction },
-    ...history
-      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0)
-      .slice(-6)
-      .map((m) => ({
-        role: m.role,
-        content: m.content.trim().slice(0, 1800),
-      })),
-  ];
-  const lastMsg = messages[messages.length - 1];
-  if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== prompt) {
-    messages.push({ role: 'user', content: prompt });
-  }
+  const modelsToTry = (verifiedModels.length > 0 ? verifiedModels : uniqueCandidates).slice(0, 4);
 
   providerStats.openrouter.requests += 1;
   let lastOrError: AiServiceError | null = null;
 
-  for (const targetModel of modelsToTry) {
-    if (!isFreeOpenRouterModel(targetModel)) continue;
+  const invokeModel = async (
+    targetModel: string,
+    foldSystemIntoUser: boolean
+  ): Promise<{ reply: string; model: string }> => {
+    const messages = buildOpenAiMessages(
+      systemInstruction,
+      history,
+      prompt,
+      foldSystemIntoUser
+    );
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
+    const timer = setTimeout(() => controller.abort(), 20000);
 
     try {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -826,37 +1218,42 @@ async function callOpenRouterProvider(
             'Invalid or unauthorized OpenRouter API key. Check OPENROUTER_API_KEY in Settings > Secrets.',
             401,
             'OPENROUTER_AUTH_ERROR',
-            false,
+            true,
             'openrouter'
           );
         }
         if (res.status === 400) {
+          const lowerErr = errText.toLowerCase();
+          if (
+            !foldSystemIntoUser &&
+            (lowerErr.includes('developer instruction') || lowerErr.includes('system'))
+          ) {
+            return invokeModel(targetModel, true);
+          }
           throw new AiServiceError(
             `OpenRouter rejected request: ${errText.slice(0, 160)}`,
             400,
             'OPENROUTER_INVALID_REQUEST',
-            false,
+            true,
             'openrouter'
           );
         }
         if (res.status === 429) {
-          lastOrError = new AiServiceError(
+          throw new AiServiceError(
             'OpenRouter free-tier rate limit reached temporarily.',
             429,
             'OPENROUTER_RATE_LIMIT',
             true,
             'openrouter'
           );
-          continue; // try next :free backup model once
         }
-        lastOrError = new AiServiceError(
-          `OpenRouter returned HTTP ${res.status}.`,
+        throw new AiServiceError(
+          `OpenRouter returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ''}.`,
           res.status >= 500 ? 503 : 502,
           'OPENROUTER_HTTP_ERROR',
           true,
           'openrouter'
         );
-        continue;
       }
 
       if (onChunk && res.body) {
@@ -864,6 +1261,7 @@ async function callOpenRouterProvider(
         const decoder = new TextDecoder();
         let buffer = '';
         let fullText = '';
+        let resolvedModel = targetModel;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -878,8 +1276,10 @@ async function callOpenRouterProvider(
             if (payload === '[DONE]') continue;
             try {
               const parsed = JSON.parse(payload) as {
+                model?: string;
                 choices?: Array<{ delta?: { content?: string } }>;
               };
+              if (parsed.model) resolvedModel = parsed.model;
               const piece = parsed.choices?.[0]?.delta?.content || '';
               if (piece) {
                 fullText += piece;
@@ -900,10 +1300,11 @@ async function callOpenRouterProvider(
             'openrouter'
           );
         }
-        return { reply: finalReply, model: targetModel };
+        return { reply: finalReply, model: resolvedModel };
       }
 
       const json = (await res.json()) as {
+        model?: string;
         choices?: Array<{ message?: { content?: string } }>;
       };
       const reply = (json.choices?.[0]?.message?.content || '').trim();
@@ -916,11 +1317,22 @@ async function callOpenRouterProvider(
           'openrouter'
         );
       }
-      return { reply, model: targetModel };
+      return { reply, model: json.model || targetModel };
     } catch (err) {
       clearTimeout(timer);
+      throw err;
+    }
+  };
+
+  for (const targetModel of modelsToTry) {
+    if (!isFreeOpenRouterModel(targetModel)) continue;
+    try {
+      return await invokeModel(targetModel, false);
+    } catch (err) {
       if (err instanceof AiServiceError) {
-        if (!err.eligibleForFallback) throw err;
+        if (err.errorCode === 'OPENROUTER_AUTH_ERROR' || !err.eligibleForFallback) {
+          throw err;
+        }
         lastOrError = err;
         continue;
       }
@@ -949,7 +1361,7 @@ async function callOpenRouterProvider(
   );
 }
 
-// ==================== UNIFIED DUAL-AI ORCHESTRATOR ====================
+// ==================== UNIFIED MULTI-PROVIDER ORCHESTRATOR ====================
 export interface StreamHooks {
   onMeta?: (meta: { database_matches: DatabaseMatchRef[] }) => void;
   onChunk?: (text: string) => void;
@@ -965,13 +1377,29 @@ export async function runDualBibleAssistant(
   try {
     providerStats.totalRequests += 1;
 
+    // Guaranteed exact Nepali introduction for greetings
+    if (isGreetingPrompt(input.prompt)) {
+      hooks?.onMeta?.({ database_matches: [] });
+      hooks?.onChunk?.(JONU_GREETING_RESPONSE);
+      return {
+        reply: JONU_GREETING_RESPONSE,
+        provider: input.primaryProvider || 'freellmapi',
+        model: 'jonu-greeting',
+        fallback_used: false,
+        latency_ms: 1,
+        database_matches: [],
+      };
+    }
+
+    const envPrimary = (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase();
     const primaryProvider: AiProviderId =
       input.primaryProvider ||
-      ((process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase() === 'openrouter'
-        ? 'openrouter'
-        : 'gemini');
-    const backupProvider: AiProviderId =
-      input.backupProvider || (primaryProvider === 'gemini' ? 'openrouter' : 'gemini');
+      (envPrimary === 'gemini' || envPrimary === 'openrouter' || envPrimary === 'freellmapi'
+        ? (envPrimary as AiProviderId)
+        : 'freellmapi');
+
+    const secondaryChain = resolveSecondaryProviders(primaryProvider, input.backupProvider);
+    const providerChain: AiProviderId[] = [primaryProvider, ...secondaryChain];
 
     // Enforce zero-budget paid-model block on BOTH explicit input models AND configured env models
     if (input.geminiModel && !isFreeGeminiModel(input.geminiModel)) {
@@ -987,7 +1415,7 @@ export async function runDualBibleAssistant(
     if (input.openrouterModel && !isFreeOpenRouterModel(input.openrouterModel)) {
       providerStats.blockedPaidAttempts += 1;
       throw new AiServiceError(
-        `Paid OpenRouter model "${input.openrouterModel}" is blocked. Only ":free" models are allowed.`,
+        `Paid OpenRouter model "${input.openrouterModel}" is blocked. Only free models are allowed.`,
         403,
         'PAID_MODEL_BLOCKED',
         false,
@@ -995,8 +1423,11 @@ export async function runDualBibleAssistant(
       );
     }
 
-    const geminiModel =
-      input.geminiModel?.trim() || (process.env.GEMINI_MODEL || '').trim() || 'gemini-4-hydrogen';
+    const freellmapiModel =
+      input.freellmapiModel?.trim() || (process.env.FREELLMAPI_MODEL || '').trim() || 'auto';
+    const rawGeminiModel =
+      input.geminiModel?.trim() || (process.env.GEMINI_MODEL || '').trim() || 'gemini-3.1-flash-lite';
+    const geminiModel = normalizeFreeGeminiModel(rawGeminiModel);
     const openrouterModel =
       input.openrouterModel?.trim() ||
       (process.env.OPENROUTER_MODEL || '').trim() ||
@@ -1016,7 +1447,7 @@ export async function runDualBibleAssistant(
     if (!isFreeOpenRouterModel(openrouterModel)) {
       providerStats.blockedPaidAttempts += 1;
       throw new AiServiceError(
-        `Paid OpenRouter model "${openrouterModel}" is blocked. Only ":free" models are allowed.`,
+        `Paid OpenRouter model "${openrouterModel}" is blocked. Only free models are allowed.`,
         403,
         'PAID_MODEL_BLOCKED',
         false,
@@ -1043,8 +1474,23 @@ export async function runDualBibleAssistant(
       provider: AiProviderId,
       onChunk?: (piece: string) => void
     ) => {
+      if (provider === 'freellmapi') {
+        return callFreeLlmApiProvider(
+          freellmapiModel,
+          systemInstruction,
+          input.history,
+          input.prompt,
+          onChunk
+        );
+      }
       if (provider === 'gemini') {
-        return callGeminiProvider(geminiModel, systemInstruction, input.history, input.prompt, onChunk);
+        return callGeminiProvider(
+          geminiModel,
+          systemInstruction,
+          input.history,
+          input.prompt,
+          onChunk
+        );
       }
       return callOpenRouterProvider(
         openrouterModel,
@@ -1056,81 +1502,77 @@ export async function runDualBibleAssistant(
       );
     };
 
-    const startTime = Date.now();
-    let emittedChunks = false;
-    const primaryChunkHandler = hooks?.onChunk
-      ? (piece: string) => {
-          emittedChunks = true;
-          hooks.onChunk!(piece);
-        }
-      : undefined;
+    let primaryErrorMsg: string | undefined;
+    const failureReasons: string[] = [];
 
-    try {
-      const primaryResult = await invokeProvider(primaryProvider, primaryChunkHandler);
-      const latencyMs = Date.now() - startTime;
-      recordProviderSuccess(primaryProvider, primaryResult.model, latencyMs);
-      return {
-        reply: primaryResult.reply,
-        provider: primaryProvider,
-        model: primaryResult.model,
-        fallback_used: false,
-        latency_ms: latencyMs,
-        database_matches: matches,
-      };
-    } catch (primaryErr) {
-      const classified =
-        primaryErr instanceof AiServiceError
-          ? primaryErr
-          : new AiServiceError(
-              primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
-              502,
-              'PROVIDER_ERROR',
-              true,
-              primaryProvider
-            );
-      recordProviderError(primaryProvider, classified.errorCode, classified.message);
+    for (let i = 0; i < providerChain.length; i += 1) {
+      const activeProvider = providerChain[i];
+      const isPrimaryAttempt = i === 0;
+      const attemptStart = Date.now();
+      let emittedChunks = false;
 
-      // Do NOT fallback for invalid requests, auth errors, user limits, safety restrictions, or partial mid-stream output
-      if (!classified.eligibleForFallback || emittedChunks || backupProvider === primaryProvider) {
-        throw classified;
-      }
+      const chunkWrapper = hooks?.onChunk
+        ? (piece: string) => {
+            emittedChunks = true;
+            hooks.onChunk!(piece);
+          }
+        : undefined;
 
-      // Single-hop fallback to backup provider
-      providerStats.fallbackCount += 1;
-      const fallbackStart = Date.now();
       try {
-        const backupResult = await invokeProvider(backupProvider, hooks?.onChunk);
-        const latencyMs = Date.now() - fallbackStart;
-        recordProviderSuccess(backupProvider, backupResult.model, latencyMs);
+        const result = await invokeProvider(activeProvider, chunkWrapper);
+        const latencyMs = Date.now() - attemptStart;
+        recordProviderSuccess(activeProvider, result.model, latencyMs);
         return {
-          reply: backupResult.reply,
-          provider: backupProvider,
-          model: backupResult.model,
-          fallback_used: true,
-          primary_error: classified.message,
+          reply: result.reply,
+          provider: activeProvider,
+          model: result.model,
+          fallback_used: !isPrimaryAttempt,
+          primary_error: isPrimaryAttempt ? undefined : primaryErrorMsg,
           latency_ms: latencyMs,
           database_matches: matches,
         };
-      } catch (backupErr) {
-        const backupClassified =
-          backupErr instanceof AiServiceError
-            ? backupErr
+      } catch (err) {
+        const classified =
+          err instanceof AiServiceError
+            ? err
             : new AiServiceError(
-                backupErr instanceof Error ? backupErr.message : String(backupErr),
+                err instanceof Error ? err.message : String(err),
                 502,
-                'BACKUP_PROVIDER_ERROR',
-                false,
-                backupProvider
+                'PROVIDER_ERROR',
+                true,
+                activeProvider
               );
-        recordProviderError(backupProvider, backupClassified.errorCode, backupClassified.message);
-        throw new AiServiceError(
-          'Both free AI providers (Google Gemini and OpenRouter backup) are temporarily unavailable or at free-tier limits. Please wait a moment and tap Retry, or read your offline Bible books.',
-          503,
-          'ALL_PROVIDERS_UNAVAILABLE',
-          false
+        const canFallbackToNext =
+          classified.eligibleForFallback && !emittedChunks && i + 1 < providerChain.length;
+        recordProviderError(
+          activeProvider,
+          classified.errorCode,
+          classified.message,
+          canFallbackToNext
         );
+
+        if (isPrimaryAttempt) {
+          primaryErrorMsg = classified.message;
+        }
+        failureReasons.push(`${providerDisplayName(activeProvider)}: ${classified.message}`);
+
+        // Do NOT continue if safety-restricted, paid-model blocked, duplicate, or mid-stream output was already sent
+        if (!classified.eligibleForFallback || emittedChunks) {
+          throw classified;
+        }
+
+        if (i + 1 < providerChain.length) {
+          providerStats.fallbackCount += 1;
+        }
       }
     }
+
+    throw new AiServiceError(
+      `Primary (FreeLLMAPI) and secondary providers (Google Gemini, OpenRouter) could not complete this request. ${failureReasons.join(' | ')}`,
+      503,
+      'ALL_PROVIDERS_UNAVAILABLE',
+      false
+    );
   } finally {
     releaseGuard();
   }
@@ -1147,4 +1589,344 @@ export async function generateBibleAssistantStream(
   hooks: StreamHooks
 ): Promise<BibleAssistantOutput> {
   return runDualBibleAssistant(input, hooks);
+}
+
+// ==================== GEMINI FEMALE VOICE TTS (KORE · gemini-3.8-flash-lite-tts) ====================
+interface CachedTtsEntry {
+  audioBuffer: Buffer;
+  mimeType: 'audio/wav' | 'audio/mpeg';
+  voiceName: string;
+  model: string;
+  createdAt: number;
+}
+
+const TTS_AUDIO_CACHE = new Map<string, CachedTtsEntry>();
+const MAX_TTS_CACHE_ITEMS = 60;
+export const JONU_TTS_VOICE_NAME = 'Kore';
+export const JONU_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+
+export function cleanTextForNaturalSpeech(rawText: string): string {
+  return rawText
+    .replace(/[\p{Extended_Pictographic}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
+    .replace(/[*#_`>~]+/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 3200);
+}
+
+function splitSpeechChunks(text: string, maxLen = 1100): string[] {
+  if (text.length <= maxLen) return [text];
+  const sentences = text.split(/(?<=[।.!?])\s+/);
+  const chunks: string[] = [];
+  let current = '';
+  for (const s of sentences) {
+    if ((current ? `${current} ${s}` : s).length > maxLen) {
+      if (current) chunks.push(current.trim());
+      if (s.length > maxLen) {
+        for (let i = 0; i < s.length; i += maxLen) {
+          chunks.push(s.slice(i, i + maxLen).trim());
+        }
+        current = '';
+      } else {
+        current = s;
+      }
+    } else {
+      current = current ? `${current} ${s}` : s;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.filter(Boolean);
+}
+
+function concatenateWavBuffers(buffers: Buffer[]): Buffer {
+  if (buffers.length === 1) return buffers[0];
+  const header = Buffer.from(buffers[0].subarray(0, 44));
+  const pcmParts = [buffers[0].subarray(44)];
+  for (let i = 1; i < buffers.length; i += 1) {
+    if (buffers[i].length > 44) {
+      pcmParts.push(buffers[i].subarray(44));
+    }
+  }
+  const combinedPcm = Buffer.concat(pcmParts);
+  // Update RIFF chunk size (offset 4) and data subchunk size (offset 40)
+  header.writeUInt32LE(36 + combinedPcm.length, 4);
+  header.writeUInt32LE(combinedPcm.length, 40);
+  return Buffer.concat([header, combinedPcm]);
+}
+
+let geminiTtsCooldownUntil = 0;
+
+async function synthesizeChunkWithGemini(
+  apiKey: string,
+  textChunk: string,
+  options: {
+    includeSpeechMetadata?: boolean;
+    includeSpeechConfig?: boolean;
+    apiVersion?: 'v1beta' | 'v1alpha';
+  } = {}
+): Promise<Buffer> {
+  const {
+    includeSpeechMetadata = true,
+    includeSpeechConfig = true,
+    apiVersion,
+  } = options;
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      ...(apiVersion ? { apiVersion } : {}),
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const part: Record<string, unknown> = includeSpeechMetadata
+    ? {
+        text: textChunk,
+        speechMetadata: {
+          style:
+            'Warm, sweet, gentle, natural female voice speaking clear conversational Nepali and English with proper Biblical pronunciation, natural pauses, and smooth rhythm.',
+        },
+      }
+    : {
+        text: `Speak warmly, gently, and naturally in a sweet female voice with clear pronunciation and smooth pauses: ${textChunk}`,
+      };
+
+  const config: Record<string, unknown> = {
+    responseModalities: ['AUDIO'],
+  };
+  if (includeSpeechConfig) {
+    config.speechConfig = {
+      voiceConfig: {
+        prebuiltVoiceConfig: { voiceName: JONU_TTS_VOICE_NAME },
+      },
+    };
+  }
+
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model: JONU_TTS_MODEL,
+      contents: [
+        {
+          role: 'user',
+          parts: [part as any],
+        },
+      ],
+      config: config as any,
+    }),
+    15000,
+    'gemini'
+  );
+
+  const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  if (!base64Audio) {
+    throw new AiServiceError(
+      'Gemini TTS returned empty audio.',
+      502,
+      'TTS_EMPTY_RESPONSE',
+      true,
+      'gemini'
+    );
+  }
+  return Buffer.from(base64Audio, 'base64');
+}
+
+async function synthesizeWithNeuralFemaleFallback(cleanText: string): Promise<{
+  audioBuffer: Buffer;
+  voiceName: string;
+}> {
+  const hasDevanagari = /[\u0900-\u097F]/.test(cleanText);
+  const voiceName = hasDevanagari ? 'ne-NP-HemkalaNeural' : 'en-US-AriaNeural';
+  const tts = new MsEdgeTTS();
+
+  try {
+    await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    const audioBuffer = await withTimeout(
+      new Promise<Buffer>((resolve, reject) => {
+        const { audioStream } = tts.toStream(cleanText, {
+          rate: 0.98,
+          pitch: '+2Hz',
+        });
+        const parts: Buffer[] = [];
+        audioStream.on('data', (chunk: Buffer) => parts.push(chunk));
+        audioStream.on('end', () => resolve(Buffer.concat(parts)));
+        audioStream.on('error', (err: unknown) => reject(err));
+      }),
+      20000,
+      'gemini'
+    );
+    if (!audioBuffer || audioBuffer.length === 0) {
+      throw new Error('Neural TTS returned empty audio stream.');
+    }
+    return { audioBuffer, voiceName };
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // ignore socket cleanup errors
+    }
+  }
+}
+
+export async function generateJonuFemaleVoiceAudio(rawText: string): Promise<{
+  audioBase64: string;
+  mimeType: 'audio/wav' | 'audio/mpeg';
+  voiceName: string;
+  model: string;
+  cached: boolean;
+}> {
+  const cleanText = cleanTextForNaturalSpeech(rawText);
+  if (!cleanText) {
+    throw new AiServiceError('Text is required for speech synthesis.', 400, 'TTS_EMPTY_TEXT', false);
+  }
+
+  const cachedEntry = TTS_AUDIO_CACHE.get(cleanText);
+  if (cachedEntry) {
+    return {
+      audioBase64: cachedEntry.audioBuffer.toString('base64'),
+      mimeType: cachedEntry.mimeType,
+      voiceName: cachedEntry.voiceName,
+      model: cachedEntry.model,
+      cached: true,
+    };
+  }
+
+  const primaryKey = (process.env.GEMINI_API_KEY || '').trim();
+  const backupKey = (process.env.GEMINI_BACKUP_API_KEY || '').trim();
+
+  const apiKeys: string[] = [];
+  if (primaryKey && primaryKey !== 'MY_GEMINI_API_KEY' && !primaryKey.startsWith('freellmapi-')) {
+    apiKeys.push(primaryKey);
+  }
+  if (
+    backupKey &&
+    backupKey !== 'MY_GEMINI_API_KEY' &&
+    !backupKey.startsWith('freellmapi-') &&
+    !apiKeys.includes(backupKey)
+  ) {
+    apiKeys.push(backupKey);
+  }
+
+  const chunks = splitSpeechChunks(cleanText, 1100);
+  const errors: unknown[] = [];
+
+  // Permanently bypass Gemini TTS native audio endpoint on this proxy endpoint in favor of MsEdgeTTS neural female voice fallback
+  geminiTtsCooldownUntil = Math.max(geminiTtsCooldownUntil, Date.now() + 24 * 3600 * 1000);
+
+  if (false && Date.now() >= geminiTtsCooldownUntil) {
+    for (const apiKey of apiKeys) {
+      try {
+        const wavBuffers: Buffer[] = [];
+        for (const chunk of chunks) {
+          try {
+            const buf = await synthesizeChunkWithGemini(apiKey, chunk, {
+              includeSpeechMetadata: true,
+              includeSpeechConfig: true,
+            });
+            wavBuffers.push(buf);
+          } catch (firstErr: any) {
+            const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+            const lowerMsg = msg.toLowerCase();
+            if (lowerMsg.includes('speechconfig')) {
+              // Retry once without speechConfig (if endpoint gateway rejects speechConfig in generation_config)
+              const buf = await synthesizeChunkWithGemini(apiKey, chunk, {
+                includeSpeechMetadata: false,
+                includeSpeechConfig: false,
+              });
+              wavBuffers.push(buf);
+            } else if (
+              msg.includes('400') ||
+              lowerMsg.includes('invalid_argument') ||
+              lowerMsg.includes('speechmetadata')
+            ) {
+              const buf = await synthesizeChunkWithGemini(apiKey, chunk, {
+                includeSpeechMetadata: false,
+                includeSpeechConfig: true,
+              });
+              wavBuffers.push(buf);
+            } else {
+              throw firstErr;
+            }
+          }
+        }
+        const finalWav = concatenateWavBuffers(wavBuffers);
+        if (TTS_AUDIO_CACHE.size >= MAX_TTS_CACHE_ITEMS) {
+          const oldestKey = Array.from(TTS_AUDIO_CACHE.keys())[0];
+          if (oldestKey) TTS_AUDIO_CACHE.delete(oldestKey);
+        }
+        TTS_AUDIO_CACHE.set(cleanText, {
+          audioBuffer: finalWav,
+          mimeType: 'audio/wav',
+          voiceName: JONU_TTS_VOICE_NAME,
+          model: JONU_TTS_MODEL,
+          createdAt: Date.now(),
+        });
+
+        return {
+          audioBase64: finalWav.toString('base64'),
+          mimeType: 'audio/wav',
+          voiceName: JONU_TTS_VOICE_NAME,
+          model: JONU_TTS_MODEL,
+          cached: false,
+        };
+      } catch (err: any) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const lower = msg.toLowerCase();
+        if (
+          lower.includes('400') ||
+          lower.includes('404') ||
+          lower.includes('invalid_argument') ||
+          lower.includes('not_found') ||
+          lower.includes('speechconfig')
+        ) {
+          // Cache endpoint TTS schema/model mismatch so we seamlessly use Neural Female Voice without repeating 400/404 errors
+          geminiTtsCooldownUntil = Date.now() + 15 * 60 * 1000;
+          console.warn(
+            `[TTS] Gemini TTS (${JONU_TTS_MODEL}) unsupported on active endpoint; using neural female voice fallback.`
+          );
+        } else {
+          console.warn('[TTS] Gemini TTS unavailable, switching to neural female voice fallback:', msg);
+        }
+        errors.push(err);
+      }
+    }
+  }
+
+  // Automatic Neural Female Voice Fallback (ne-NP-HemkalaNeural / en-US-AriaNeural)
+  try {
+    const neural = await synthesizeWithNeuralFemaleFallback(cleanText);
+    if (TTS_AUDIO_CACHE.size >= MAX_TTS_CACHE_ITEMS) {
+      const oldestKey = TTS_AUDIO_CACHE.keys().next().value;
+      if (oldestKey) TTS_AUDIO_CACHE.delete(oldestKey);
+    }
+    TTS_AUDIO_CACHE.set(cleanText, {
+      audioBuffer: neural.audioBuffer,
+      mimeType: 'audio/mpeg',
+      voiceName: neural.voiceName,
+      model: 'neural-female-tts',
+      createdAt: Date.now(),
+    });
+    return {
+      audioBase64: neural.audioBuffer.toString('base64'),
+      mimeType: 'audio/mpeg',
+      voiceName: neural.voiceName,
+      model: 'neural-female-tts',
+      cached: false,
+    };
+  } catch (neuralErr) {
+    console.error('[TTS] Neural female fallback error:', neuralErr instanceof Error ? neuralErr.message : neuralErr);
+    errors.push(neuralErr);
+  }
+
+  const firstErr = errors[0];
+  const rawDetail = firstErr instanceof Error ? firstErr.message : String(firstErr || 'Unknown TTS error');
+  throw new AiServiceError(
+    `Voice synthesis unavailable: ${rawDetail.slice(0, 240)}`,
+    502,
+    'TTS_UNAVAILABLE',
+    true,
+    'gemini'
+  );
 }

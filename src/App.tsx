@@ -83,14 +83,15 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   app_name: 'Nepali Bible Quiz App',
   registration_enabled: true,
   ai_assistant_enabled: true,
-  ai_provider: 'gemini',
-  gemini_model: 'gemini-4-hydrogen',
-  openrouter_model: 'google/gemma-3-27b-it:free',
+  ai_provider: 'freellmapi',
+  freellmapi_model: 'auto',
+  gemini_model: 'gemini-3.1-flash-lite',
+  openrouter_model: 'openrouter/free',
   openrouter_free_models: [
-    'google/gemma-3-27b-it:free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'mistralai/mistral-small-3.1-24b-instruct:free',
-    'qwen/qwen3-14b:free',
+    'openrouter/free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
   ],
   support_email: 'support@nepalibiblequiz.org',
   privacy_policy_text: '',
@@ -599,7 +600,14 @@ export default function App() {
         onClose={() => setDrawerOpen(false)}
         activeRoute={route}
         onNavigate={(next) => {
-          if (next === 'auth' && !user) {
+          if (next === 'admin') {
+            if (isAuthenticatedAdmin) {
+              setRoute('admin');
+            } else {
+              setShowVerifyAdminModal(true);
+              return;
+            }
+          } else if (next === 'auth' && !user) {
             setAuthInitialTab('user_signin');
           }
           setRoute(next);

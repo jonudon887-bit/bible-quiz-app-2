@@ -41,8 +41,15 @@ import {
   saveConversationTurn,
   type CloudConversationSummary,
 } from '@/services/firestoreConversations';
-import type { BibleBook, QuestionCategory } from '@/types';
+import type { AiProviderId, BibleBook, QuestionCategory } from '@/types';
 import { apiRequest } from '@/utils/api';
+import {
+  JONU_GREETING_TEXT,
+  pauseJonuVoice,
+  resumeJonuVoice,
+  speakWithJonuFemaleVoice,
+  stopJonuVoice,
+} from '@/utils/jonuVoice';
 import { JonuWelcomeView } from '@/components/JonuWelcomeView';
 
 interface AiAssistantViewProps {
@@ -73,7 +80,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   meta?: string;
-  provider?: 'gemini' | 'openrouter';
+  provider?: AiProviderId;
   model?: string;
   fallbackUsed?: boolean;
   databaseMatches?: DatabaseMatch[];
@@ -116,8 +123,7 @@ function createGreetingMessage(): ChatMessage {
   return {
     id: `msg_welcome_${Date.now()}`,
     role: 'assistant',
-    content:
-      'जय मसीह! म नेपाली बाइबल क्विज एपको विशेष बाइबल अध्ययन सहायक हुँ। म केवल पवित्र बाइबलसँग सम्बन्धित प्रश्नहरूको उत्तर दिन्छु—पद व्याख्या, अध्याय वा कथा बुझाउने, कठिन शब्दको अर्थ, र VIQ / DQ / HBQ बाइबल प्रश्नोत्तर तयार गर्ने। तपाईं नेपाली वा अङ्ग्रेजीमा टाइप वा आवाज (Voice) मार्फत सोध्न सक्नुहुन्छ।',
+    content: JONU_GREETING_TEXT,
     createdAt: new Date().toISOString(),
   };
 }
@@ -214,18 +220,19 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     backupModel: string;
   } | null>(null);
 
-  // Voice Mode (Free Native Web Speech APIs + Android WebView compatible)
+  // Voice Mode (Google Gemini Female Voice Kore + Native Mic STT)
   const [communicationMode, setCommunicationMode] = useState<'text' | 'voice'>('text');
   const [speechLang, setSpeechLang] = useState<'ne-NP' | 'en-US'>('ne-NP');
   const [isListening, setIsListening] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState('');
   const [autoSpeakReplies, setAutoSpeakReplies] = useState(true);
+  const [autoSendVoice, setAutoSendVoice] = useState(true);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
-  const [ttsStatus, setTtsStatus] = useState<'idle' | 'speaking' | 'paused'>('idle');
+  const [ttsStatus, setTtsStatus] = useState<'idle' | 'loading' | 'speaking' | 'paused'>('idle');
 
   const speechRecAvailable = Boolean(getSpeechRecognitionConstructor());
-  const ttsAvailable = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const ttsAvailable = true;
 
   // Firebase Google Auth + Firestore Private Conversation Sync
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -308,86 +315,56 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   useEffect(() => {
     return () => {
       recognitionRef.current?.abort();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopJonuVoice();
     };
   }, []);
 
   const activeBook = books.find((b) => b.book_id === selectedBookId);
 
-  // ==================== VOICE: TEXT-TO-SPEECH (FREE NATIVE) ====================
+  // ==================== VOICE: GOOGLE GEMINI FEMALE VOICE (KORE) ====================
   const stopSpeaking = () => {
-    if (ttsAvailable) {
-      window.speechSynthesis.cancel();
-    }
+    stopJonuVoice();
     setSpeakingMessageId(null);
     setTtsStatus('idle');
   };
 
   const speakMessage = (messageId: string, rawText: string) => {
-    if (!ttsAvailable) {
-      setVoiceError('Text-to-speech is not supported in this browser. Text mode remains active.');
-      return;
-    }
-    const cleanText = rawText
-      .replace(/[\p{Extended_Pictographic}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
-      .replace(/[,/#!$%\^&\*;:{}=\-_`~()]/g, ' ')
-      .replace(/[*#_`>]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 3500);
-    if (!cleanText) return;
-
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    const detectedLang = detectLanguageCode(cleanText);
-    utterance.lang = detectedLang;
-    utterance.rate = 0.96;
-
-    const voices = window.speechSynthesis.getVoices();
-    const femaleVoice =
-      voices.find(
-        (v) =>
-          (v.name.toLowerCase().includes('female') ||
-            v.name.toLowerCase().includes('woman') ||
-            v.name.toLowerCase().includes('google')) &&
-          v.lang.toLowerCase().startsWith(detectedLang.slice(0, 2))
-      ) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(detectedLang.slice(0, 2))) ||
-      voices[0];
-    if (femaleVoice) {
-      utterance.voice = femaleVoice;
-    }
-
-    utterance.onstart = () => {
-      setSpeakingMessageId(messageId);
-      setTtsStatus('speaking');
-    };
-    utterance.onpause = () => setTtsStatus('paused');
-    utterance.onresume = () => setTtsStatus('speaking');
-    utterance.onend = () => {
-      setSpeakingMessageId(null);
-      setTtsStatus('idle');
-    };
-    utterance.onerror = () => {
-      setSpeakingMessageId(null);
-      setTtsStatus('idle');
-    };
-
+    setVoiceError('');
     setSpeakingMessageId(messageId);
-    setTtsStatus('speaking');
-    window.speechSynthesis.speak(utterance);
+    setTtsStatus('loading');
+    void speakWithJonuFemaleVoice(rawText, {
+      onLoading: () => {
+        setSpeakingMessageId(messageId);
+        setTtsStatus('loading');
+      },
+      onStart: () => {
+        setSpeakingMessageId(messageId);
+        setTtsStatus('speaking');
+      },
+      onPause: () => setTtsStatus('paused'),
+      onResume: () => setTtsStatus('speaking'),
+      onEnd: () => {
+        setSpeakingMessageId(null);
+        setTtsStatus('idle');
+      },
+      onAutoplayBlocked: () => {
+        setSpeakingMessageId(null);
+        setTtsStatus('idle');
+        setVoiceError('Tap "Listen" on Jonu’s message to hear her female voice.');
+      },
+      onError: (msg: unknown) => {
+        setSpeakingMessageId(null);
+        setTtsStatus('idle');
+        setVoiceError(msg instanceof Error ? msg.message : String(msg));
+      },
+    });
   };
 
   const togglePauseResumeSpeech = () => {
-    if (!ttsAvailable) return;
     if (ttsStatus === 'speaking') {
-      window.speechSynthesis.pause();
-      setTtsStatus('paused');
+      if (pauseJonuVoice()) setTtsStatus('paused');
     } else if (ttsStatus === 'paused') {
-      window.speechSynthesis.resume();
-      setTtsStatus('speaking');
+      if (resumeJonuVoice()) setTtsStatus('speaking');
     }
   };
 
@@ -435,11 +412,22 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         }
         setInterimTranscript(interimChunk.trim());
         if (finalChunk.trim()) {
-          setInput((prev) => {
-            const base = prev.trim();
-            return base ? `${base} ${finalChunk.trim()}` : finalChunk.trim();
-          });
+          const spokenText = finalChunk.trim();
           setInterimTranscript('');
+          if (communicationMode === 'voice' && autoSendVoice) {
+            setIsListening(false);
+            try {
+              rec.stop();
+            } catch {
+              // ignore
+            }
+            void sendPrompt(spokenText);
+          } else {
+            setInput((prev) => {
+              const base = prev.trim();
+              return base ? `${base} ${spokenText}` : spokenText;
+            });
+          }
         }
       };
 
@@ -542,17 +530,27 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     setError('');
     try {
       const cloudMsgs = await loadConversationMessages(firebaseUser.uid, summary.conversationId);
-      const mapped: ChatMessage[] = cloudMsgs.map((m) => ({
-        id: m.messageId,
-        role: m.role,
-        content: m.content,
-        provider: m.provider === 'openrouter' ? 'openrouter' : m.provider === 'gemini' ? 'gemini' : undefined,
-        model: m.model,
-        meta: m.provider
-          ? `${m.provider === 'openrouter' ? 'OpenRouter Backup' : 'Google Gemini'} · ${m.model || 'free'}`
-          : undefined,
-        createdAt: m.createdAtIso,
-      }));
+      const mapped: ChatMessage[] = cloudMsgs.map((m) => {
+        const provider: AiProviderId | undefined =
+          m.provider === 'freellmapi' || m.provider === 'gemini' || m.provider === 'openrouter'
+            ? m.provider
+            : undefined;
+        const providerTitle =
+          provider === 'freellmapi'
+            ? 'FreeLLMAPI'
+            : provider === 'openrouter'
+            ? 'OpenRouter Secondary'
+            : 'Google Gemini';
+        return {
+          id: m.messageId,
+          role: m.role,
+          content: m.content,
+          provider,
+          model: m.model,
+          meta: provider ? `${providerTitle} · ${m.model || 'free'}` : undefined,
+          createdAt: m.createdAtIso,
+        };
+      });
       setActiveSession({
         session_id: summary.conversationId,
         title: summary.title,
@@ -698,7 +696,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     let assembledMatches: DatabaseMatch[] = [];
     let finalMeta: {
       reply?: string;
-      provider?: 'gemini' | 'openrouter';
+      provider?: AiProviderId;
       model?: string;
       fallback_used?: boolean;
       latency_ms?: number;
@@ -779,13 +777,21 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         throw new Error('The AI assistant returned an empty response. Please tap Retry.');
       }
 
-      const usedProvider = finalMeta?.provider === 'openrouter' ? 'openrouter' : 'gemini';
-      const usedModel = finalMeta?.model || aiStatus?.model || 'gemini-4-hydrogen';
+      const usedProvider: AiProviderId =
+        finalMeta?.provider === 'freellmapi' ||
+        finalMeta?.provider === 'gemini' ||
+        finalMeta?.provider === 'openrouter'
+          ? finalMeta.provider
+          : 'freellmapi';
+      const usedModel = finalMeta?.model || aiStatus?.model || 'auto';
       const fallbackUsed = Boolean(finalMeta?.fallback_used);
-      const providerLabel =
-        usedProvider === 'openrouter'
-          ? `OpenRouter Free Backup · ${usedModel}${fallbackUsed ? ' (Auto-fallback)' : ''}`
-          : `Google Gemini · ${usedModel}`;
+      const providerName =
+        usedProvider === 'freellmapi'
+          ? 'FreeLLMAPI'
+          : usedProvider === 'openrouter'
+          ? 'OpenRouter'
+          : 'Google Gemini';
+      const providerLabel = `${providerName} · ${usedModel}${fallbackUsed ? ' (Secondary Fallback)' : ''}`;
 
       const assistantMsg: ChatMessage = {
         id: `msg_ai_${Date.now()}`,
@@ -936,7 +942,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             <span>Dual AI Bible Study Assistant</span>
           </h1>
           <p className="text-xs sm:text-sm text-stone-600 dark:text-slate-400">
-            Free Primary: Google Gemini ({aiStatus?.model || 'gemini-4-hydrogen'}) · Free Backup: OpenRouter ({aiStatus?.backupModel || ':free'}) · Nepali &amp; English Text + Voice
+            Primary: FreeLLMAPI ({aiStatus?.provider === 'freellmapi' ? aiStatus.model : 'auto'}) · Secondary: Google Gemini &amp; OpenRouter · Nepali &amp; English Text + Voice
           </p>
         </div>
 
@@ -1054,6 +1060,19 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               >
                 {autoSpeakReplies ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                 <span>{autoSpeakReplies ? 'Auto-Speak On' : 'Auto-Speak Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAutoSendVoice((v) => !v)}
+                className={`min-h-[42px] px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 ${
+                  autoSendVoice
+                    ? 'bg-amber-50 border-amber-500 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                    : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-300'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{autoSendVoice ? 'Auto-Send On' : 'Edit First'}</span>
               </button>
             </div>
           )}
@@ -1294,8 +1313,10 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             <span className="text-xs font-medium text-amber-900 dark:text-amber-200">
               {isListening
                 ? `Listening (${speechLang === 'ne-NP' ? 'नेपाली' : 'English'})... ${interimTranscript ? `"${interimTranscript}"` : 'Speak now'}`
+                : ttsStatus === 'loading'
+                ? 'Generating Jonu female voice...'
                 : ttsStatus === 'speaking'
-                ? 'Speaking Bible Assistant reply aloud...'
+                ? 'Jonu is speaking aloud...'
                 : 'Voice playback paused'}
             </span>
           </div>
@@ -1313,14 +1334,16 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             )}
             {ttsStatus !== 'idle' && (
               <>
-                <button
-                  type="button"
-                  onClick={togglePauseResumeSpeech}
-                  className="min-h-[34px] px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-semibold inline-flex items-center gap-1"
-                >
-                  {ttsStatus === 'speaking' ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>{ttsStatus === 'speaking' ? 'Pause' : 'Resume'}</span>
-                </button>
+                {ttsStatus !== 'loading' && (
+                  <button
+                    type="button"
+                    onClick={togglePauseResumeSpeech}
+                    className="min-h-[34px] px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {ttsStatus === 'speaking' ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                    <span>{ttsStatus === 'speaking' ? 'Pause' : 'Resume'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={stopSpeaking}

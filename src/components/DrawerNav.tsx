@@ -79,6 +79,7 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
     icon: React.ReactNode;
     onCustomClick?: () => void;
   }> = [
+    { id: 'admin', route: 'admin', label: 'Admin', icon: <ShieldCheck className="w-4 h-4 text-amber-600" /> },
     { id: 'about', route: 'about', label: 'About the App', icon: <Info className="w-4 h-4" /> },
     { id: 'privacy', route: 'privacy', label: 'Privacy Policy', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'terms', route: 'terms', label: 'Terms and Conditions', icon: <FileText className="w-4 h-4" /> },

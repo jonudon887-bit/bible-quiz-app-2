@@ -130,7 +130,9 @@ export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle 
     if (res) {
       return {
         ...res,
-        hbq_questions: res.hbq_questions || [],
+        viq_questions: Array.isArray(res.viq_questions) ? res.viq_questions : [],
+        dq_questions: Array.isArray(res.dq_questions) ? res.dq_questions : [],
+        hbq_questions: Array.isArray(res.hbq_questions) ? res.hbq_questions : [],
       };
     }
   } catch {
@@ -139,7 +141,9 @@ export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle 
       const parsed = JSON.parse(raw) as OfflineBookBundle;
       return {
         ...parsed,
-        hbq_questions: parsed.hbq_questions || [],
+        viq_questions: Array.isArray(parsed.viq_questions) ? parsed.viq_questions : [],
+        dq_questions: Array.isArray(parsed.dq_questions) ? parsed.dq_questions : [],
+        hbq_questions: Array.isArray(parsed.hbq_questions) ? parsed.hbq_questions : [],
       };
     }
   }
@@ -181,7 +185,9 @@ export async function listOfflineBooks(): Promise<OfflineBookBundle[]> {
     });
     const normalized = items.map((b) => ({
       ...b,
-      hbq_questions: b.hbq_questions || [],
+      viq_questions: Array.isArray(b.viq_questions) ? b.viq_questions : [],
+      dq_questions: Array.isArray(b.dq_questions) ? b.dq_questions : [],
+      hbq_questions: Array.isArray(b.hbq_questions) ? b.hbq_questions : [],
     }));
     if (!normalized.some((b) => b.book_id === 'genesis')) {
       const gen = await getOfflineBook('genesis');
@@ -220,8 +226,8 @@ export async function verifyBundleChecksum(
   try {
     const payload = JSON.stringify({
       book_id: bookId,
-      viq: viq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
-      dq: dq.map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
+      viq: (viq || []).map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
+      dq: (dq || []).map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
       hbq: (hbq || []).map((q) => [q.question_id, q.question_number, q.question_text, q.answer_text]),
     });
     const encoded = new TextEncoder().encode(payload);

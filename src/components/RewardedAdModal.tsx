@@ -88,12 +88,14 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
         file_checksum: string;
       }>(`/api/books/${book.book_id}/questions`);
 
-      const hbqList = data.hbq_questions || [];
+      const viqList = Array.isArray(data?.viq_questions) ? data.viq_questions : [];
+      const dqList = Array.isArray(data?.dq_questions) ? data.dq_questions : [];
+      const hbqList = Array.isArray(data?.hbq_questions) ? data.hbq_questions : [];
       setDownloadProgress(65);
       const valid = await verifyBundleChecksum(
         book.book_id,
-        data.viq_questions,
-        data.dq_questions,
+        viqList,
+        dqList,
         hbqList,
         data.file_checksum
       );
@@ -106,8 +108,8 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
         content_version: data.content_version,
         file_checksum: data.file_checksum,
         downloaded_at: new Date().toISOString(),
-        viq_questions: data.viq_questions,
-        dq_questions: data.dq_questions,
+        viq_questions: viqList,
+        dq_questions: dqList,
         hbq_questions: hbqList,
       });
 

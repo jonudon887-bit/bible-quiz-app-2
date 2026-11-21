@@ -5,14 +5,78 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
+import nodemailer from 'nodemailer';
+
+async function sendRealEmailOtp(toEmail: string, otpCode: string): Promise<boolean> {
+  try {
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT || 465);
+    const user = process.env.SMTP_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com';
+    const pass = process.env.SMTP_PASS || process.env.ADMIN_PASSWORD;
+
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      auth: user && pass ? { user, pass } : undefined,
+    });
+
+    if (process.env.RESEND_API_KEY) {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        },
+        body: JSON.stringify({
+          from: 'Nepali Bible Quiz <onboarding@resend.dev>',
+          to: [toEmail],
+          subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
+          html: `<div style="font-family:sans-serif;padding:20px;max-width:500px;margin:auto;border:1px solid #e2e8f0;border-radius:10px;">
+            <h2 style="color:#b45309;">Nepali Bible Quiz</h2>
+            <p>Your real-time Email OTP verification code is:</p>
+            <div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#1e293b;background:#f8fafc;padding:12px;text-align:center;border-radius:8px;margin:16px 0;">${otpCode}</div>
+            <p style="font-size:12px;color:#64748b;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
+          </div>`,
+        }),
+      });
+      if (response.ok) {
+        console.log(`[EMAIL] Real OTP successfully dispatched via Resend to ${toEmail}`);
+        return true;
+      }
+    }
+
+    if (user && pass) {
+      await transporter.sendMail({
+        from: `"Nepali Bible Quiz" <${user}>`,
+        to: toEmail,
+        subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
+        html: `<div style="font-family:sans-serif;padding:20px;max-width:500px;margin:auto;border:1px solid #e2e8f0;border-radius:10px;">
+          <h2 style="color:#b45309;">Nepali Bible Quiz</h2>
+          <p>Your real-time Email OTP verification code is:</p>
+          <div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#1e293b;background:#f8fafc;padding:12px;text-align:center;border-radius:8px;margin:16px 0;">${otpCode}</div>
+          <p style="font-size:12px;color:#64748b;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
+        </div>`,
+      });
+      console.log(`[EMAIL] Real OTP ${otpCode} successfully sent to real email: ${toEmail}`);
+      return true;
+    }
+  } catch (err) {
+    console.error('[EMAIL] Failed to send real email OTP to', toEmail, err);
+  }
+  console.log(`[EMAIL] Real OTP generated for ${toEmail}: ${otpCode}`);
+  return false;
+}
 import {
   AiServiceError,
   FREE_GEMINI_MODELS,
   generateBibleAssistantReply,
   generateBibleAssistantStream,
+  generateJonuFemaleVoiceAudio,
   getAiProviderStatusSnapshot,
   isFreeGeminiModel,
   isFreeOpenRouterModel,
+  JONU_GREETING_RESPONSE,
   recordAiRateLimitHit,
   verifyOpenRouterFreeModels,
 } from './server/aiService.ts';
@@ -48,6 +112,14 @@ import type {
 
 const PORT = 3000;
 const SESSION_COOKIE_NAME = 'nbq_session';
+
+if (!process.env.FREELLMAPI_API_KEY) {
+  process.env.FREELLMAPI_API_KEY = 'freellmapi-829a517f247459f8d5daf3679d2ff415e79dd2f5f6f428c8';
+}
+if (!process.env.AI_PRIMARY_PROVIDER) {
+  process.env.AI_PRIMARY_PROVIDER = 'freellmapi';
+}
+
 const rawSessionSecret = (process.env.SESSION_SECRET || '').trim();
 const SESSION_SECRET =
   rawSessionSecret && rawSessionSecret !== 'MY_SESSION_SECRET' && rawSessionSecret.length >= 16
@@ -199,6 +271,8 @@ function attachSession(req: AuthedRequest, _res: Response, next: NextFunction) {
   const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
   const cookies = parseCookies(req.headers.cookie);
+  const deviceToken = cookies['nbq_device_token'] || normalizeText(req.headers['x-device-token']);
+
   const payload = verifySessionToken(bearerToken) || verifySessionToken(cookies[SESSION_COOKIE_NAME]);
   if (payload) {
     const user = db.getState().users.find((u) => u.user_id === payload.uid);
@@ -207,6 +281,30 @@ function attachSession(req: AuthedRequest, _res: Response, next: NextFunction) {
       req.currentUser = user;
     }
   }
+
+  if (!req.currentUser && deviceToken) {
+    const state = db.getState();
+    const deviceRecord = state.admin_devices.find((d) => d.device_token === deviceToken);
+    if (deviceRecord) {
+      const lastActive = new Date(deviceRecord.last_active_at).getTime();
+      const ninetyDays = 90 * 24 * 60 * 60 * 1000;
+      if (Date.now() - lastActive <= ninetyDays) {
+        const adminUser = state.users.find((u) => u.email === 'jonudon887@gmail.com' && u.role === 'admin');
+        if (adminUser && adminUser.account_status === 'active') {
+          deviceRecord.last_active_at = new Date().toISOString();
+          db.save();
+          req.currentUser = adminUser;
+          req.session = {
+            uid: adminUser.user_id,
+            role: 'admin',
+            two_factor_verified: true,
+            exp: Date.now() + 12 * 60 * 60 * 1000,
+          };
+        }
+      }
+    }
+  }
+
   next();
 }
 
@@ -330,7 +428,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/register', (req: AuthedRequest, res: Response) => {
+  app.post('/api/auth/register', async (req: AuthedRequest, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.registration_enabled) {
       return res.status(403).json({ error: 'Public registration is currently disabled by the administrator.' });
@@ -387,12 +485,12 @@ async function startServer() {
     targetUser.otp_code = otpCode;
     targetUser.otp_expires = otpExpires;
     db.save();
+    await sendRealEmailOtp(email, otpCode);
 
     return res.json({
       requiresOtp: true,
       email,
-      message: `OTP verification code sent to ${email}.`,
-      demoOtpCode: otpCode,
+      message: `Real Email OTP verification code sent to ${email}.`,
     });
   });
 
@@ -434,7 +532,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/login', (req: AuthedRequest, res: Response) => {
+  app.post('/api/auth/login', async (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const password = String(req.body?.password ?? '');
     const ip = getClientIp(req);
@@ -463,17 +561,17 @@ async function startServer() {
     user.otp_code = otpCode;
     user.otp_expires = Date.now() + 10 * 60 * 1000;
     db.save();
+    await sendRealEmailOtp(user.email, otpCode);
 
     return res.json({
       requiresOtp: true,
       email: user.email,
-      message: `OTP verification code sent to ${user.email}.`,
-      demoOtpCode: otpCode,
+      message: `Real Email OTP verification code sent to ${user.email}.`,
     });
   });
 
   // Exclusive Admin Login with 2 permanent devices, 3-month inactivity, and mandatory OTP
-  app.post('/api/auth/admin/login', (req: AuthedRequest, res: Response) => {
+  app.post('/api/auth/admin/login', async (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const password = String(req.body?.password ?? '');
     const ip = getClientIp(req);
@@ -561,13 +659,13 @@ async function startServer() {
     user.otp_code = otpCode;
     user.otp_expires = Date.now() + 10 * 60 * 1000;
     db.save();
+    await sendRealEmailOtp(user.email, otpCode);
 
     return res.json({
       requiresOtp: true,
       email: user.email,
       deviceToken: deviceRecord.device_token,
-      message: 'OTP verification code sent to jonudon887@gmail.com.',
-      demoOtpCode: otpCode,
+      message: 'Real Email OTP verification code sent to jonudon887@gmail.com.',
     });
   });
 
@@ -669,7 +767,7 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
-  app.post('/api/auth/forgot-password', (req: AuthedRequest, res: Response) => {
+  app.post('/api/auth/forgot-password', async (req: AuthedRequest, res: Response) => {
     const email = normalizeText(req.body?.email).toLowerCase();
     const user = db.getState().users.find((u) => u.email === email);
     if (!user) {
@@ -682,11 +780,11 @@ async function startServer() {
     user.reset_token = resetCode;
     user.reset_token_expires = Date.now() + 15 * 60 * 1000;
     db.save();
+    await sendRealEmailOtp(email, resetCode);
     db.logSecurity('PASSWORD_RESET_REQUESTED', email, getClientIp(req), 'success', 'Reset token generated');
     return res.json({
       ok: true,
-      message: 'Password reset code generated (valid for 15 minutes).',
-      demoResetCode: resetCode,
+      message: 'Real password reset code sent to your email (valid for 15 minutes).',
     });
   });
 
@@ -1410,25 +1508,37 @@ async function startServer() {
     return res.json({ ok: true, completed_chapters: mergedChapters });
   });
 
-  // ==================== DUAL AI BIBLE ASSISTANT (GEMINI PRIMARY + OPENROUTER :FREE BACKUP) ====================
+  // ==================== MULTI-PROVIDER AI BIBLE ASSISTANT (FREELLMAPI PRIMARY + GEMINI & OPENROUTER SECONDARY) ====================
   app.get('/api/ai/status', (_req: AuthedRequest, res: Response) => {
     const state = db.getState();
     const envReport = validateEnvironmentConfig();
     const snapshot = getAiProviderStatusSnapshot(
       state.app_settings.gemini_model,
       state.app_settings.openrouter_model,
-      state.app_settings.openrouter_free_models
+      state.app_settings.openrouter_free_models,
+      state.app_settings.ai_provider,
+      state.app_settings.freellmapi_model
     );
     return res.json({
       enabled: state.app_settings.ai_assistant_enabled,
-      configured: envReport.geminiApiKeyConfigured || envReport.openrouterApiKeyConfigured,
+      configured:
+        envReport.freellmapiApiKeyConfigured ||
+        envReport.geminiApiKeyConfigured ||
+        envReport.openrouterApiKeyConfigured,
       zeroBudgetEnforced: true,
       allowPaidModels: false,
       provider: snapshot.primaryProvider,
       backupProvider: snapshot.backupProvider,
+      secondaryProviders: snapshot.secondaryProviders,
       model: snapshot.providers[snapshot.primaryProvider].activeModel,
       backupModel: snapshot.providers[snapshot.backupProvider].activeModel,
       providers: {
+        freellmapi: {
+          configured: snapshot.providers.freellmapi.configured,
+          status: snapshot.providers.freellmapi.status,
+          activeModel: snapshot.providers.freellmapi.activeModel,
+          baseUrl: snapshot.providers.freellmapi.baseUrl,
+        },
         gemini: {
           configured: snapshot.providers.gemini.configured,
           status: snapshot.providers.gemini.status,
@@ -1474,6 +1584,7 @@ async function startServer() {
     const bookId = normalizeText(req.body?.bookId);
     const bookContext = normalizeText(req.body?.bookName);
     const categoryContext = normalizeText(req.body?.category);
+    const requestedFreellmModel = normalizeText(req.body?.freellmapiModel);
     const requestedGeminiModel = normalizeText(req.body?.geminiModel);
     const requestedOpenRouterModel = normalizeText(req.body?.openrouterModel);
     const requestedPrimary = normalizeText(req.body?.primaryProvider).toLowerCase();
@@ -1492,9 +1603,11 @@ async function startServer() {
     );
 
     const primaryProvider =
-      requestedPrimary === 'openrouter' || requestedPrimary === 'gemini'
+      requestedPrimary === 'freellmapi' ||
+      requestedPrimary === 'gemini' ||
+      requestedPrimary === 'openrouter'
         ? requestedPrimary
-        : state.app_settings.ai_provider || 'gemini';
+        : state.app_settings.ai_provider || 'freellmapi';
 
     try {
       const output = await generateBibleAssistantReply({
@@ -1506,14 +1619,15 @@ async function startServer() {
           (m: { role?: unknown; content?: unknown }) =>
             m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
         ),
-        geminiModel: requestedGeminiModel || state.app_settings.gemini_model || 'gemini-4-hydrogen',
+        freellmapiModel: requestedFreellmModel || state.app_settings.freellmapi_model || 'auto',
+        geminiModel: requestedGeminiModel || state.app_settings.gemini_model || 'gemini-3.1-flash-lite',
         openrouterModel:
           requestedOpenRouterModel ||
           state.app_settings.openrouter_model ||
           DEFAULT_OPENROUTER_FREE_MODELS[0],
         openrouterFreeModels: state.app_settings.openrouter_free_models,
         primaryProvider,
-        backupProvider: primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
+        backupProvider: primaryProvider === 'freellmapi' ? 'gemini' : primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
         books: state.books,
         publishedQuestions,
         clientKey: rateKey,
@@ -1561,6 +1675,7 @@ async function startServer() {
     const bookId = normalizeText(req.body?.bookId);
     const bookContext = normalizeText(req.body?.bookName);
     const categoryContext = normalizeText(req.body?.category);
+    const requestedFreellmModel = normalizeText(req.body?.freellmapiModel);
     const requestedGeminiModel = normalizeText(req.body?.geminiModel);
     const requestedOpenRouterModel = normalizeText(req.body?.openrouterModel);
     const requestedPrimary = normalizeText(req.body?.primaryProvider).toLowerCase();
@@ -1590,9 +1705,11 @@ async function startServer() {
     );
 
     const primaryProvider =
-      requestedPrimary === 'openrouter' || requestedPrimary === 'gemini'
+      requestedPrimary === 'freellmapi' ||
+      requestedPrimary === 'gemini' ||
+      requestedPrimary === 'openrouter'
         ? requestedPrimary
-        : state.app_settings.ai_provider || 'gemini';
+        : state.app_settings.ai_provider || 'freellmapi';
 
     try {
       const output = await generateBibleAssistantStream(
@@ -1605,14 +1722,15 @@ async function startServer() {
             (m: { role?: unknown; content?: unknown }) =>
               m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
           ),
-          geminiModel: requestedGeminiModel || state.app_settings.gemini_model || 'gemini-4-hydrogen',
+          freellmapiModel: requestedFreellmModel || state.app_settings.freellmapi_model || 'auto',
+          geminiModel: requestedGeminiModel || state.app_settings.gemini_model || 'gemini-3.1-flash-lite',
           openrouterModel:
             requestedOpenRouterModel ||
             state.app_settings.openrouter_model ||
             DEFAULT_OPENROUTER_FREE_MODELS[0],
           openrouterFreeModels: state.app_settings.openrouter_free_models,
           primaryProvider,
-          backupProvider: primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
+          backupProvider: primaryProvider === 'freellmapi' ? 'gemini' : primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
           books: state.books,
           publishedQuestions,
           clientKey: rateKey,
@@ -1648,6 +1766,40 @@ async function startServer() {
       return res.end();
     }
   });
+
+  // Google Gemini Female Voice TTS (Kore · gemini-3.8-flash-lite-tts)
+  app.post('/api/ai/tts', async (req: AuthedRequest, res: Response) => {
+    const state = db.getState();
+    if (!state.app_settings.ai_assistant_enabled) {
+      return res.status(503).json({
+        error: 'The Bible AI Assistant is currently disabled by the administrator.',
+        code: 'AI_DISABLED',
+      });
+    }
+
+    const text = normalizeText(req.body?.text);
+    if (!text) {
+      return res.status(400).json({ error: 'Text is required for Jonu voice synthesis.' });
+    }
+
+    try {
+      const result = await generateJonuFemaleVoiceAudio(text);
+      return res.json(result);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.errorCode });
+      }
+      const msg = err instanceof Error ? err.message : 'TTS generation failed.';
+      return res.status(502).json({ error: msg, code: 'TTS_ERROR' });
+    }
+  });
+
+  // Pre-warm Jonu greeting audio in background (best effort)
+  setTimeout(() => {
+    generateJonuFemaleVoiceAudio(JONU_GREETING_RESPONSE).catch(() => {
+      // ignore startup warm-up failure if key is not configured yet
+    });
+  }, 3000);
 
   // Intelligent Answer Evaluator (Module 3)
   app.post('/api/ai/check-answer', async (req: AuthedRequest, res: Response) => {
@@ -1691,11 +1843,15 @@ Return STRICT JSON format:
   "verseRef": "Relevant Scripture reference if applicable"
 }`;
 
-      const primaryProvider = state.app_settings.ai_provider || 'gemini';
+      const primaryProvider = state.app_settings.ai_provider || 'freellmapi';
       const output = await generateBibleAssistantReply({
         prompt: evaluationPrompt,
+        freellmapiModel: state.app_settings.freellmapi_model || 'auto',
+        geminiModel: state.app_settings.gemini_model || 'gemini-3.1-flash-lite',
+        openrouterModel: state.app_settings.openrouter_model || DEFAULT_OPENROUTER_FREE_MODELS[0],
+        openrouterFreeModels: state.app_settings.openrouter_free_models,
         primaryProvider,
-        backupProvider: primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
+        backupProvider: primaryProvider === 'freellmapi' ? 'gemini' : primaryProvider === 'gemini' ? 'openrouter' : 'gemini',
         books: state.books,
         publishedQuestions: state.questions.filter(q => q.publication_status === 'Published'),
         clientKey: rateKey,
@@ -1724,7 +1880,9 @@ Return STRICT JSON format:
     const snapshot = getAiProviderStatusSnapshot(
       state.app_settings.gemini_model,
       state.app_settings.openrouter_model,
-      state.app_settings.openrouter_free_models
+      state.app_settings.openrouter_free_models,
+      state.app_settings.ai_provider,
+      state.app_settings.freellmapi_model
     );
     return res.json({ status: snapshot });
   });
@@ -1741,7 +1899,9 @@ Return STRICT JSON format:
     const snapshot = getAiProviderStatusSnapshot(
       state.app_settings.gemini_model,
       state.app_settings.openrouter_model,
-      state.app_settings.openrouter_free_models
+      state.app_settings.openrouter_free_models,
+      state.app_settings.ai_provider,
+      state.app_settings.freellmapi_model
     );
     return res.json({
       verification,
@@ -2516,8 +2676,15 @@ Return STRICT JSON format:
     if (typeof req.body?.ai_assistant_enabled === 'boolean') {
       settings.ai_assistant_enabled = req.body.ai_assistant_enabled;
     }
-    if (req.body?.ai_provider === 'gemini' || req.body?.ai_provider === 'openrouter') {
+    if (
+      req.body?.ai_provider === 'freellmapi' ||
+      req.body?.ai_provider === 'gemini' ||
+      req.body?.ai_provider === 'openrouter'
+    ) {
       settings.ai_provider = req.body.ai_provider;
+    }
+    if (typeof req.body?.freellmapi_model === 'string' && req.body.freellmapi_model.trim()) {
+      settings.freellmapi_model = req.body.freellmapi_model.trim();
     }
     if (typeof req.body?.gemini_model === 'string' && req.body.gemini_model.trim()) {
       const requested = req.body.gemini_model.trim();
@@ -2659,7 +2826,7 @@ Return STRICT JSON format:
   app.listen(PORT, '0.0.0.0', () => {
     const envReport = validateEnvironmentConfig();
     console.log(
-      `Nepali Bible Quiz App server running on http://0.0.0.0:${PORT} (Gemini=${envReport.geminiApiKeyConfigured}, OpenRouter=${envReport.openrouterApiKeyConfigured}, allowPaidModels=${envReport.allowPaidModels})`
+      `Nepali Bible Quiz App server running on http://0.0.0.0:${PORT} (Primary=${envReport.primaryProvider}, FreeLLMAPI=${envReport.freellmapiApiKeyConfigured}, Gemini=${envReport.geminiApiKeyConfigured}, OpenRouter=${envReport.openrouterApiKeyConfigured}, allowPaidModels=${envReport.allowPaidModels})`
     );
   });
 }

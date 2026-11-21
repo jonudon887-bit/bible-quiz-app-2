@@ -123,11 +123,14 @@ export interface RewardSessionChallenge {
   redeemed: boolean;
 }
 
+export type AiProviderId = 'freellmapi' | 'gemini' | 'openrouter';
+
 export interface AppSettings {
   app_name: string;
   registration_enabled: boolean;
   ai_assistant_enabled: boolean;
-  ai_provider: 'gemini' | 'openrouter';
+  ai_provider: AiProviderId;
+  freellmapi_model?: string;
   gemini_model: string;
   openrouter_model: string;
   openrouter_free_models: string[];
@@ -140,9 +143,21 @@ export interface AppSettings {
 export interface AiProviderStatusSnapshot {
   zeroBudgetEnforced: boolean;
   allowPaidModels: false;
-  primaryProvider: 'gemini' | 'openrouter';
-  backupProvider: 'gemini' | 'openrouter';
+  primaryProvider: AiProviderId;
+  backupProvider: AiProviderId;
+  secondaryProviders: AiProviderId[];
   providers: {
+    freellmapi: {
+      configured: boolean;
+      status: 'ready' | 'degraded' | 'error' | 'unconfigured';
+      activeModel: string;
+      baseUrl: string;
+      requests: number;
+      successes: number;
+      errors: number;
+      lastError?: string;
+      lastErrorAt?: string;
+    };
     gemini: {
       configured: boolean;
       status: 'ready' | 'degraded' | 'error' | 'unconfigured';
@@ -173,13 +188,13 @@ export interface AiProviderStatusSnapshot {
     rateLimitedCount: number;
   };
   lastSuccess: {
-    provider: 'gemini' | 'openrouter';
+    provider: AiProviderId;
     model: string;
     timestamp: string;
     latencyMs: number;
   } | null;
   lastError: {
-    provider: 'gemini' | 'openrouter' | 'system';
+    provider: AiProviderId | 'system';
     message: string;
     code: string;
     timestamp: string;
