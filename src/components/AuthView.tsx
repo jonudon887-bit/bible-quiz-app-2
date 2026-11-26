@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { UserAccount } from '../types.ts';
 import { apiRequest, setSessionToken } from '../utils/api.ts';
+import { OtpInput } from './OtpInput.tsx';
 
 export type AuthTab = 'user_signin' | 'user_register' | 'forgot_password';
 
@@ -45,13 +46,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [needsOtpVerify, setNeedsOtpVerify] = useState(false);
   const [otpCodeInput, setOtpCodeInput] = useState('');
   const [demoOtpNotice, setDemoOtpNotice] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendingOtp, setResendingOtp] = useState(false);
+
+  useEffect(() => {
+    if (!needsOtpVerify || resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [needsOtpVerify, resendCooldown]);
 
   useEffect(() => {
     if (!user) {
       setTab(initialTab);
       setNeedsOtpVerify(false);
       setOtpCodeInput('');
-      setDemoOtpNotice('');
+      setResendCooldown(0);
       setError('');
       setSuccessMsg('');
     }
@@ -85,6 +96,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           requiresOtp?: boolean;
           email?: string;
           message?: string;
+          resendCooldownSeconds?: number;
           demoOtpCode?: string;
         }>('/api/auth/login', {
           method: 'POST',
@@ -92,6 +104,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         });
         if (res.requiresOtp) {
           setNeedsOtpVerify(true);
+          setResendCooldown(res.resendCooldownSeconds || 60);
           setSuccessMsg(res.message || 'OTP verification code sent to your email.');
           if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
         }
@@ -125,6 +138,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           requiresOtp?: boolean;
           email?: string;
           message?: string;
+          resendCooldownSeconds?: number;
           demoOtpCode?: string;
         }>('/api/auth/register', {
           method: 'POST',
@@ -132,6 +146,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         });
         if (res.requiresOtp) {
           setNeedsOtpVerify(true);
+          setResendCooldown(res.resendCooldownSeconds || 60);
           setSuccessMsg(res.message || 'OTP verification code sent to your email.');
           if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
         }
@@ -152,6 +167,35 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendUserOtp = async () => {
+    if (resendCooldown > 0 || resendingOtp) return;
+    setError('');
+    setSuccessMsg('');
+    setResendingOtp(true);
+    try {
+      const res = await apiRequest<{
+        ok?: boolean;
+        message?: string;
+        resendCooldownSeconds?: number;
+      }>('/api/auth/otp/resend', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+      setResendCooldown(res.resendCooldownSeconds || 60);
+      setOtpCodeInput('');
+      setSuccessMsg(res.message || `A new 6-digit OTP has been sent to ${email}.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to resend OTP.';
+      const waitMatch = msg.match(/wait\s+(\d+)\s+seconds/i);
+      if (waitMatch) {
+        setResendCooldown(Number(waitMatch[1]) || 60);
+      }
+      setError(msg);
+    } finally {
+      setResendingOtp(false);
     }
   };
 
@@ -361,8 +405,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
   return (
     <div className="max-w-md mx-auto space-y-6">
       <div className="text-center space-y-2">
-        <div className="w-12 h-12 rounded-xl bg-amber-700 text-white flex items-center justify-center mx-auto">
-          <BookOpen className="w-6 h-6" />
+        <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-md mx-auto border-2 border-amber-500/30">
+          <img
+            src="/assets/aistudio/file_000000005a64820782ef56389bdc6db7.jpg_8ae2e76d.jpeg"
+            alt="Nepali Bible Quiz Logo"
+            className="w-full h-full object-cover"
+          />
         </div>
         <h1 className="text-2xl font-bold text-stone-900 dark:text-slate-100">
           Nepali Bible Quiz App
@@ -485,42 +533,47 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </>
             ) : (
               <div className="space-y-4">
-                <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
-                  Enter 6-Digit Email OTP
+                <div className="text-xs text-stone-600 dark:text-slate-300 text-center">
+                  Enter the 6-digit verification code sent to <strong className="text-amber-700 dark:text-amber-400">{email}</strong> (valid for 5 minutes).
                 </div>
-                {demoOtpNotice && (
-                  <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular text-amber-900 dark:text-amber-300">
-                    OTP Code for {email}: <strong className="text-sm">{demoOtpNotice}</strong>
-                  </div>
-                )}
-                <label className="block space-y-1.5">
-                  <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit OTP</span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={6}
+                <div className="py-2">
+                  <OtpInput
                     value={otpCodeInput}
-                    onChange={(e) => setOtpCodeInput(e.target.value)}
-                    placeholder="123456"
-                    className="w-full min-h-[44px] px-3.5 py-3 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-center font-mono-tabular text-lg tracking-widest"
+                    onChange={setOtpCodeInput}
+                    disabled={loading}
                   />
-                </label>
-                <div className="flex items-center justify-between gap-2">
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setNeedsOtpVerify(false)}
+                    onClick={() => {
+                      setNeedsOtpVerify(false);
+                      setResendCooldown(0);
+                    }}
                     className="text-xs text-stone-500 hover:underline"
                   >
                     Back to Sign In
                   </button>
                   <button
-                    type="submit"
-                    disabled={loading}
-                    className="min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                    type="button"
+                    disabled={resendCooldown > 0 || resendingOtp}
+                    onClick={handleResendUserOtp}
+                    className="text-xs font-semibold text-amber-700 dark:text-amber-400 disabled:text-stone-400 dark:disabled:text-slate-500 hover:underline disabled:no-underline"
                   >
-                    {loading ? 'Verifying...' : 'Verify OTP & Sign In'}
+                    {resendingOtp
+                      ? 'Resending OTP...'
+                      : resendCooldown > 0
+                      ? `Resend OTP in ${resendCooldown}s`
+                      : 'Resend OTP'}
                   </button>
                 </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                >
+                  {loading ? 'Verifying...' : 'Verify OTP & Sign In'}
+                </button>
               </div>
             )}
           </form>
@@ -585,42 +638,47 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </>
               ) : (
                 <div className="space-y-4">
-                  <div className="text-sm font-semibold text-stone-900 dark:text-slate-100">
-                    Enter 6-Digit Email OTP
+                  <div className="text-xs text-stone-600 dark:text-slate-300 text-center">
+                    Enter the 6-digit verification code sent to <strong className="text-amber-700 dark:text-amber-400">{email}</strong> (valid for 5 minutes).
                   </div>
-                  {demoOtpNotice && (
-                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular text-amber-900 dark:text-amber-300">
-                      OTP Code for {email}: <strong className="text-sm">{demoOtpNotice}</strong>
-                    </div>
-                  )}
-                  <label className="block space-y-1.5">
-                    <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit OTP</span>
-                    <input
-                      type="text"
-                      required
-                      maxLength={6}
+                  <div className="py-2">
+                    <OtpInput
                       value={otpCodeInput}
-                      onChange={(e) => setOtpCodeInput(e.target.value)}
-                      placeholder="123456"
-                      className="w-full min-h-[44px] px-3.5 py-3 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-center font-mono-tabular text-lg tracking-widest"
+                      onChange={setOtpCodeInput}
+                      disabled={loading}
                     />
-                  </label>
-                  <div className="flex items-center justify-between gap-2">
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setNeedsOtpVerify(false)}
+                      onClick={() => {
+                        setNeedsOtpVerify(false);
+                        setResendCooldown(0);
+                      }}
                       className="text-xs text-stone-500 hover:underline"
                     >
                       Back to Register
                     </button>
                     <button
-                      type="submit"
-                      disabled={loading}
-                      className="min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                      type="button"
+                      disabled={resendCooldown > 0 || resendingOtp}
+                      onClick={handleResendUserOtp}
+                      className="text-xs font-semibold text-amber-700 dark:text-amber-400 disabled:text-stone-400 dark:disabled:text-slate-500 hover:underline disabled:no-underline"
                     >
-                      {loading ? 'Verifying...' : 'Verify OTP & Complete Registration'}
+                      {resendingOtp
+                        ? 'Resending OTP...'
+                        : resendCooldown > 0
+                        ? `Resend OTP in ${resendCooldown}s`
+                        : 'Resend OTP'}
                     </button>
                   </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full min-h-[44px] px-6 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold"
+                  >
+                    {loading ? 'Verifying...' : 'Verify OTP & Complete Registration'}
+                  </button>
                 </div>
               )}
             </form>

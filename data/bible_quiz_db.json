@@ -1063,6 +1063,40 @@
       "publication_status": "Published",
       "created_at": "2026-01-01T00:00:00.000Z",
       "updated_at": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "question_id": "q_gen_hbq_1",
+      "book_id": "genesis",
+      "category": "HBQ",
+      "question_number": 1,
+      "chapter_ref": "उत्पत्ति ३:१५",
+      "question_text": "सम्पूर्ण बाइबलको उद्धारको योजना उत्पत्ति पुस्तकमा कसरी सुरु हुन्छ?",
+      "answer_text": "उत्पत्ति ३:१५ मा स्त्रीको सन्तानले सर्पको टाउको कुल्चने प्रतिज्ञाबाट सम्पूर्ण बाइबलको मुक्ति र ख्रीष्टको सुसमाचारको जग सुरु हुन्छ।",
+      "publication_status": "Published",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "updated_at": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "question_id": "q_whole_hbq_1",
+      "book_id": "whole_bible",
+      "category": "HBQ",
+      "question_number": 1,
+      "question_text": "सम्पूर्ण प्रोटेस्टेन्ट बाइबलमा जम्मा कति वटा पुस्तकहरू छन् र ती कसरी विभाजन गरिएका छन्?",
+      "answer_text": "सम्पूर्ण प्रोटेस्टेन्ट बाइबलमा जम्मा ६६ वटा पुस्तकहरू छन्—पुरानो करारमा ३९ वटा र नयाँ करारमा २७ वटा।",
+      "publication_status": "Published",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "updated_at": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "question_id": "q_whole_hbq_2",
+      "book_id": "whole_bible",
+      "category": "HBQ",
+      "question_number": 2,
+      "question_text": "पवित्र बाइबल करिब कति वर्षको अवधिमा र कति जना लेखकहरूद्वारा लेखिएको थियो?",
+      "answer_text": "बाइबल करिब १,५०० वर्षको अवधिमा पवित्र आत्माको प्रेरणाद्वारा करिब ४० जना विभिन्न लेखकहरूले लेखेका थिए।",
+      "publication_status": "Published",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "updated_at": "2026-01-01T00:00:00.000Z"
     }
   ],
   "users": [
@@ -1070,7 +1104,7 @@
       "user_id": "usr_admin_bootstrap",
       "name": "Primary Administrator",
       "email": "jonudon887@gmail.com",
-      "password_hash": "ba1aa493fc8088f861cd89336d960653:3e006601168ca440fceefc2649dec6b38a3b1f99bd46fc9cb27055a7900e8a63492ea947c2b4ab8e5f577f6576d481be8ebe850b32f0d39c0fa0db9a6d21235f",
+      "password_hash": "13fd73bd68715fc89074fef70e47de3a:f77c311b340f8dc1efbbc54090ee35e62e24163a5b041e71b5de30fb7b8192e21816ae7bd57524daf8ffc6abbb975c5313ff6916127bbca2b0776b7392872d7c",
       "role": "admin",
       "account_status": "active",
       "two_factor_enabled": false,
@@ -1080,7 +1114,9 @@
         "theme": "light",
         "font_size": 18,
         "search_category_pref": "ALL"
-      }
+      },
+      "reset_token": "222030",
+      "reset_token_expires": 1795279722915
     }
   ],
   "unlocks": [
@@ -1099,6 +1135,7 @@
       "unlocked_at": "2026-11-13T11:34:44.911Z"
     }
   ],
+  "admin_devices": [],
   "requests": [],
   "illustrations": [
     {
@@ -1231,10 +1268,17 @@
     "app_name": "Nepali Bible Quiz App",
     "registration_enabled": true,
     "ai_assistant_enabled": true,
-    "ai_provider": "gemini",
-    "gemini_model": "gemini-2.5-flash",
+    "ai_provider": "freellmapi",
+    "freellmapi_model": "auto",
+    "gemini_model": "gemini-3.1-flash-lite",
     "openrouter_model": "google/gemma-4-31b-it:free",
     "openrouter_free_models": [
+      "openrouter/free",
+      "google/gemma-4-31b-it:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "baidu/ernie-5.5-flash-preview:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
       "mistralai/mistral-small-3.1-24b-instruct:free",
@@ -1244,7 +1288,7 @@
     "support_email": "support@nepalibiblequiz.org",
     "privacy_policy_text": "We respect your privacy. Genesis (उत्पत्ति) is available offline and ad-free without creating an account. When you sign in to submit question requests, sync bookmarks, or store unlocked Bible books across devices using Firebase Cloud Firestore, we store your account profile, reading preferences, book unlock status, and offline download records.\n\nAdvertising & Consent (Google AdMob & UMP): On Android, this app displays non-intrusive anchored adaptive banner ads and optional user-initiated rewarded video ads via Google Mobile Ads SDK (AdMob) to support free distribution. Google AdMob may process your device Advertising ID, IP address, and ad interaction metrics under your Google User Messaging Platform (UMP) consent choices. You may review or withdraw ad personalization consent at any time from Settings -> Manage Ad Privacy & Consent. This app is intended for a general Christian audience and is not directed to children under 13 (COPPA tagForChildDirectedTreatment = false). Rewarded advertisement verification uses non-identifying verification challenge IDs and Google AdMob Server-Side Verification (SSV) signatures. You may export or permanently delete your account and associated personal data at any time from Settings.",
     "terms_text": "This application provides Nepali Protestant Bible quiz questions and study notes across all 66 books for personal devotion, fellowship, and church quiz preparation. Content may be downloaded for offline personal use. Redistribution of bulk database exports without permission is prohibited. Question requests submitted by signed-in users are reviewed by administrators prior to publication.",
-    "about_text": "Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into two clearly separated study tracks: Very Important Questions (VIQ) for church quizzes and Detailed Questions (DQ) for deeper biblical story understanding."
+    "about_text": "Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into three clearly separated study tracks: Very Important Questions (VIQ) for church quizzes, Detailed Questions (DQ) for deeper biblical story understanding, and Whole Bible Questions (HBQ) covering cross-Bible themes and general scripture knowledge."
   },
   "used_reward_tokens": [
     "rw_exodus_1794566466280_4dynb8l1",

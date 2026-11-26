@@ -37,6 +37,7 @@ export interface StoredUser {
   reset_token_expires?: number;
   otp_code?: string;
   otp_expires?: number;
+  otp_last_sent_at?: number;
   created_at: string;
   preferences: UserPreferences;
 }

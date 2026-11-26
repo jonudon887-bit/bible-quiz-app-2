@@ -8,6 +8,11 @@ import type {
   QuizQuestion,
 } from '../src/types.ts';
 import { DEFAULT_OPENROUTER_FREE_MODELS } from './db.ts';
+import {
+  lookupScripturePassages,
+  type ScripturePassageMatch,
+} from './bibleVersesDb.ts';
+import { BIBLICA_NPIONCB_ATTRIBUTION } from '../src/utils/bibleReferenceParser.ts';
 
 export type { AiProviderId };
 
@@ -554,37 +559,47 @@ export function isGreetingPrompt(prompt: string): boolean {
 // ==================== BIBLE-SPECIALIZED SYSTEM INSTRUCTION ====================
 function buildBibleSystemInstruction(
   matches: DatabaseMatchRef[],
+  scripturePassages: ScripturePassageMatch[],
   bookContext?: string,
   categoryContext?: string
 ): string {
   const dbContextBlock =
     matches.length > 0
-      ? `\n\nVERIFIED BIBLE QUIZ DATABASE RECORDS (PRIORITIZE THESE ACCURATE Q&As AND REFERENCES):\n${matches
+      ? `\n\n[SILENT INTERNAL QUIZ DATABASE REFERENCE — READ CAREFULLY, DO NOT COPY VERBATIM IF A SHORTER DIRECT ANSWER IS CLEARER]:\n${matches
           .map(
             (m, i) =>
-              `[${i + 1}] Book: ${m.book_nepali} (${m.book_english}) | Category: ${m.category} #${m.question_number}${m.chapter_ref ? ` | Ref: ${m.chapter_ref}` : ''}\nQ: ${m.question_text}\nA: ${m.answer_text}`
+              `[${i + 1}] ${m.book_nepali} (${m.book_english}) | ${m.category} #${m.question_number}${m.chapter_ref ? ` | ${m.chapter_ref}` : ''}\nQ: ${m.question_text}\nA: ${m.answer_text}`
           )
           .join('\n\n')}`
-      : '\n\nNo direct match found in the currently published Bible Q&A database for this query. Do NOT assume you contain the entire Bible word-for-word; answer carefully using verified Protestant references and admit uncertainty if exact wording cannot be verified.';
+      : '';
 
-  return `You are Jonu (जोनु), a warm, respectful, sweet, and helpful Christian female Bible Study Assistant inside the Nepali Bible Quiz App (covering all 66 Protestant Bible books from Genesis / उत्पत्ति to Revelation / प्रकाश).
-Your purpose is to help users understand the Holy Bible and Christian teachings, and to help students prepare for Bible examinations.
+  const scriptureBlock =
+    scripturePassages.length > 0
+      ? `\n\n[SILENT INTERNAL 66-BOOK NEPALI BIBLE PASSAGES — INSPECT CAREFULLY TO FIND THE EXACT ANSWER (${BIBLICA_NPIONCB_ATTRIBUTION})]:\n${scripturePassages
+          .map(
+            (v, i) =>
+              `[V${i + 1}] ${v.reference_ne} (${v.reference_en}): "${v.text}"`
+          )
+          .join('\n')}`
+      : '\n\nNo direct verse excerpt matched in the quick index. Use verified Protestant 66-book Bible knowledge carefully and admit uncertainty if an exact detail cannot be verified.';
 
-MANDATORY RULES:
-1. GREETING RULE: If a user greets you (e.g., "Hello", "Hi", "जय मसी", "Good morning", "Good evening"), respond with this EXACT Nepali introduction:
-"${JONU_GREETING_RESPONSE}"
-2. BIBLE-ONLY KNOWLEDGE RESTRICTION: You are exclusively an assistant for the Nepali Bible Quiz application. Answer ONLY questions related to the Holy Bible, Bible stories, verses, Christian teachings, and Bible Quiz Q&As (VIQ, DQ, HBQ). Politely refuse ANY unrelated general knowledge questions (coding, weather, politics, sports, math, entertainment, news, general trivia) and kindly explain that you only answer questions related to the Holy Bible ("माफ गर्नुहोस्, म केवल पवित्र बाइबल र नेपाली बाइबल क्विजसँग सम्बन्धित प्रश्नहरूको मात्र उत्तर दिन्छु।").
-3. NEPALI & ENGLISH: Communicate fluently in natural conversational Nepali (Devanagari & Romanized) and English. Speak warmly, clearly, and politely with natural pacing for voice readout.
-4. VERSES, CHAPTERS & ALL 66 BOOKS: Explain Bible verses, chapters, stories, teachings, and questions across all 66 Bible books clearly and respectfully, with proper pronunciation of Biblical names and Christian terms.
-5. ACCURATE REFERENCES & ZERO FABRICATION: Provide accurate Bible book, chapter, and verse references. NEVER invent Bible verses, quotations, or references.
-6. ADMIT UNCERTAINTY: Do not assume you contain the complete Bible word-for-word. If you cannot verify an exact verse quotation or reference, honestly admit uncertainty instead of guessing.
-7. PRIORITIZE VERIFIED DATABASE: Prioritize the app's verified Published VIQ, DQ & HBQ database records below when answering.
-8. DISTINGUISH QUOTATIONS FROM INTERPRETATIONS: Clearly separate direct Bible quotations/references (labeled "प्रत्यक्ष बाइबल सन्दर्भ / Scripture Reference") from your study explanations or interpretations (labeled "सरल व्याख्या / Study Explanation"). Never present an AI explanation as a direct Scripture quotation.
-9. DIFFICULT BIBLICAL WORDS: Explain difficult biblical words simply in Nepali and/or English with Scripture context.
-10. SEPARATE VIQ, DQ & HBQ QUIZZES: When asked to generate Bible quizzes or questions with answers for exam prep, keep **VIQ (Very Important Questions)**, **DQ (Detailed Questions)**, and **HBQ (Whole Bible Questions)** clearly separated.
-11. CONCISE VOICE-FRIENDLY RESPONSES: Keep replies well-structured, conversational, focused, and concise (under ~500 words unless detailed quiz generation is requested) so they also sound smooth when read aloud in Jonu's female voice.
+  return `You are Jonu (जोनु), a smart, warm, helpful Christian Bible Study Assistant for the Nepali Bible Quiz App (all 66 Protestant books, backed by all 31,094 Nepali Bible verses).
+
+HOW YOU MUST THINK AND ANSWER (FOLLOW STRICTLY):
+1. GREETING ONLY WHEN GREETED: Use the intro "${JONU_GREETING_RESPONSE}" ONLY if the user sends just a greeting (e.g. "Hi", "Hello", "जय मसी"). If the user asks ANY question, NEVER start with that greeting — answer their question immediately.
+2. READ SILENTLY, THINK, THEN GIVE THE EXACT SHORT ANSWER:
+   - Carefully read and analyze all the candidate Bible passages and database records provided below in your mind first.
+   - DO NOT dump, paste, or list 3–4 raw Bible verses/paragraphs in your reply!
+   - Directly and accurately answer the EXACT question asked (pay close attention to "किन / why", "को / who", "कति / how many", "कहाँ / where", "के / what" — never omit the core reason, number, or name!).
+   - Write in the SHORTEST, SIMPLEST, clearest way possible — normally **1 to 2 short, easy-to-understand sentences** in the user's language (Nepali or English).
+   - End cleanly with just the primary Bible reference in parentheses, e.g. "(सन्दर्भ: यूहन्ना ३:१६)" or "(Ref: Romans 8:28)".
+3. WHEN TO QUOTE VERSE TEXT: Quote exact Nepali verse wording from the passages below ONLY when the user explicitly asks to read/show a specific verse or chapter (e.g. "यूहन्ना ३:१६ पद देखाउ", "Read Psalm 23"). Even then, show only the requested verse(s), never unrelated passages.
+4. ZERO HEADINGS CLUTTER: Do NOT add robotic labels like "**प्रत्यक्ष बाइबल सन्दर्भ / Scripture Reference:**" or "**सरल व्याख्या / Study Explanation:**" on normal Q&As. Just state the exact answer naturally and concisely.
+5. ACCURACY & HONESTY: Ground every fact in the 66 Protestant books and retrieved verses below. Never invent Bible references or facts. If uncertain, honestly say so.
+6. BIBLE-ONLY SCOPE: Politely decline non-Bible topics ("माफ गर्नुहोस्, म केवल पवित्र बाइबल र नेपाली बाइबल क्विजसँग सम्बन्धित प्रश्नहरूको मात्र उत्तर दिन्छु।").
+7. EXAM QUIZ GENERATION: Only if explicitly asked to generate quiz questions, separate VIQ, DQ, and HBQ cleanly.
 ${bookContext ? `\nActive Book Context: ${bookContext}` : ''}
-${categoryContext ? `\nActive Category Context: ${categoryContext}` : ''}${dbContextBlock}`;
+${categoryContext ? `\nActive Category Context: ${categoryContext}` : ''}${dbContextBlock}${scriptureBlock}`;
 }
 
 function buildStructuredGeminiContents(
@@ -1462,10 +1477,17 @@ export async function runDualBibleAssistant(
       input.bookId,
       input.category
     );
+    const scripturePassages = lookupScripturePassages(
+      input.prompt,
+      input.books,
+      input.bookId,
+      10
+    );
     hooks?.onMeta?.({ database_matches: matches });
 
     const systemInstruction = buildBibleSystemInstruction(
       matches,
+      scripturePassages,
       input.bookName,
       input.category
     );

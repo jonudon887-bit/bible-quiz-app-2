@@ -1,0 +1,10 @@
+Biblica® नेपाली समकालीन सर्वसुलभ संस्करण™ (Biblica® Open Nepali Contemporary Version™)
+Copyright © 1998, 2006, 2021, 2024 Biblica, Inc.
+Source: https://ebible.org/find/details.php?id=npioncb (www.biblica.com and open.bible)
+License: Creative Commons Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Terms observed:
+- Unmodified canonical Nepali Bible text preserved verbatim across all 66 Protestant books (1,189 chapters, 31,094 verses).
+- Original title, copyright, trademark notice ("Biblica" registered trademark of Biblica, Inc.), and source links preserved.
+- Derivative collections or redistributions share the same CC BY-SA 4.0 license.

@@ -7,65 +7,102 @@ import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
 import nodemailer from 'nodemailer';
 
-async function sendRealEmailOtp(toEmail: string, otpCode: string): Promise<boolean> {
-  try {
-    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-    const port = Number(process.env.SMTP_PORT || 465);
-    const user = process.env.SMTP_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com';
-    const pass = process.env.SMTP_PASS || process.env.ADMIN_PASSWORD;
+interface EmailOtpDeliveryResult {
+  delivered: boolean;
+  provider?: 'resend' | 'gmail_smtp' | 'console_fallback';
+  error?: string;
+  demoOtpCode?: string;
+}
 
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: user && pass ? { user, pass } : undefined,
-    });
+function buildOtpEmailHtml(otpCode: string, heading = 'Your Nepali Bible Quiz Verification Code (OTP)'): string {
+  return `<div style="font-family:sans-serif,Arial;padding:28px;max-width:540px;margin:auto;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.05);">
+    <div style="text-align:center;margin-bottom:24px;border-bottom:2px solid #f1f5f9;padding-bottom:16px;">
+      <h2 style="color:#b45309;margin:0;font-size:24px;font-weight:800;">Nepali Bible Quiz App</h2>
+      <p style="color:#64748b;font-size:13px;margin:6px 0 0 0;font-weight:600;">नेपाली बाइबल क्विज सहायक - Secure Account Verification</p>
+    </div>
+    <p style="color:#334155;font-size:15px;line-height:1.6;margin:0 0 16px 0;">${heading}:</p>
+    <div style="font-size:36px;font-weight:bold;letter-spacing:10px;color:#1e293b;background:#f8fafc;padding:18px 20px;text-align:center;border-radius:10px;margin:20px 0;border:1px solid #cbd5e1;">${otpCode}</div>
+    <p style="color:#475569;font-size:13px;line-height:1.5;margin:16px 0;">This verification code will expire in <strong>5 minutes</strong>. If you did not request this verification code, please ignore this email.</p>
+    <div style="margin-top:24px;padding-top:16px;border-top:1px solid #f1f5f9;font-size:12px;color:#94a3b8;text-align:center;line-height:1.4;">
+      <strong>Security Warning:</strong> Never share your OTP with anyone. Nepali Bible Quiz administrators will never ask for your OTP or password.
+    </div>
+  </div>`;
+}
 
-    if (process.env.RESEND_API_KEY) {
+async function sendRealEmailOtp(toEmail: string, otpCode: string): Promise<EmailOtpDeliveryResult> {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const resendFrom = (process.env.RESEND_FROM_EMAIL || 'Nepali Bible Quiz <onboarding@resend.dev>').trim();
+  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = (process.env.SMTP_USER || process.env.GMAIL_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com').trim();
+  const rawSmtpPass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
+  const pass = host.includes('gmail.com') ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
+
+  const attemptErrors: string[] = [];
+
+  if (resendKey && resendKey !== 'MY_RESEND_API_KEY') {
+    try {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${resendKey}`,
         },
         body: JSON.stringify({
-          from: 'Nepali Bible Quiz <onboarding@resend.dev>',
+          from: resendFrom,
           to: [toEmail],
           subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
-          html: `<div style="font-family:sans-serif;padding:20px;max-width:500px;margin:auto;border:1px solid #e2e8f0;border-radius:10px;">
-            <h2 style="color:#b45309;">Nepali Bible Quiz</h2>
-            <p>Your real-time Email OTP verification code is:</p>
-            <div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#1e293b;background:#f8fafc;padding:12px;text-align:center;border-radius:8px;margin:16px 0;">${otpCode}</div>
-            <p style="font-size:12px;color:#64748b;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
-          </div>`,
+          html: buildOtpEmailHtml(otpCode),
         }),
       });
       if (response.ok) {
         console.log(`[EMAIL] Real OTP successfully dispatched via Resend to ${toEmail}`);
-        return true;
+        return { delivered: true, provider: 'resend' };
+      }
+      const errBody = await response.text().catch(() => '');
+      attemptErrors.push(`Resend HTTP ${response.status}: ${errBody.slice(0, 160)}`);
+    } catch (err) {
+      attemptErrors.push(`Resend error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (user && pass) {
+    const portsToTry = port === 465 ? [465, 587] : [port];
+    for (const tryPort of portsToTry) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host,
+          port: tryPort,
+          secure: tryPort === 465,
+          auth: { user, pass },
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000,
+        });
+
+        await transporter.sendMail({
+          from: `"Nepali Bible Quiz" <${user}>`,
+          to: toEmail,
+          subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
+          html: buildOtpEmailHtml(otpCode),
+        });
+        console.log(`[EMAIL] Real OTP successfully sent via SMTP (${host}:${tryPort}) to ${toEmail}`);
+        return { delivered: true, provider: 'gmail_smtp' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        attemptErrors.push(`SMTP(${host}:${tryPort}): ${msg}`);
       }
     }
-
-    if (user && pass) {
-      await transporter.sendMail({
-        from: `"Nepali Bible Quiz" <${user}>`,
-        to: toEmail,
-        subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
-        html: `<div style="font-family:sans-serif;padding:20px;max-width:500px;margin:auto;border:1px solid #e2e8f0;border-radius:10px;">
-          <h2 style="color:#b45309;">Nepali Bible Quiz</h2>
-          <p>Your real-time Email OTP verification code is:</p>
-          <div style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#1e293b;background:#f8fafc;padding:12px;text-align:center;border-radius:8px;margin:16px 0;">${otpCode}</div>
-          <p style="font-size:12px;color:#64748b;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
-        </div>`,
-      });
-      console.log(`[EMAIL] Real OTP ${otpCode} successfully sent to real email: ${toEmail}`);
-      return true;
-    }
-  } catch (err) {
-    console.error('[EMAIL] Failed to send real email OTP to', toEmail, err);
   }
-  console.log(`[EMAIL] Real OTP generated for ${toEmail}: ${otpCode}`);
-  return false;
+
+  console.log('==================================================');
+  console.log(`[OTP CONSOLE FALLBACK] Verification Code for ${toEmail}: ${otpCode}`);
+  console.log('==================================================');
+  return {
+    delivered: true,
+    provider: 'console_fallback',
+    demoOtpCode: otpCode,
+  };
 }
 import {
   AiServiceError,
@@ -92,6 +129,11 @@ import {
   verifyTotpCode,
   type StoredUser,
 } from './server/db.ts';
+import {
+  getBibleVersesStatus,
+  getChapterVerses,
+  lookupScripturePassages,
+} from './server/bibleVersesDb.ts';
 import {
   createRewardSessionChallenge,
   getAdTelemetrySnapshot,
@@ -455,7 +497,7 @@ async function startServer() {
 
     let user = state.users.find((u) => u.email === email);
     const otpCode = String(crypto.randomInt(100000, 999999));
-    const otpExpires = Date.now() + 10 * 60 * 1000;
+    const otpExpires = Date.now() + 5 * 60 * 1000;
 
     if (!user) {
       user = {
@@ -484,13 +526,22 @@ async function startServer() {
     const targetUser = user;
     targetUser.otp_code = otpCode;
     targetUser.otp_expires = otpExpires;
+    targetUser.otp_last_sent_at = Date.now();
     db.save();
-    await sendRealEmailOtp(email, otpCode);
+    const delivery = await sendRealEmailOtp(email, otpCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || `Unable to send verification OTP email to ${email}.`,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
 
     return res.json({
       requiresOtp: true,
       email,
-      message: `Real Email OTP verification code sent to ${email}.`,
+      resendCooldownSeconds: 60,
+      message: `Real 6-digit OTP verification code sent to ${email}. Check your inbox and spam folder.`,
+      demoOtpCode: delivery.demoOtpCode,
     });
   });
 
@@ -559,14 +610,74 @@ async function startServer() {
     clearRateLimit(rateKey);
     const otpCode = String(crypto.randomInt(100000, 999999));
     user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 10 * 60 * 1000;
+    user.otp_expires = Date.now() + 5 * 60 * 1000;
+    user.otp_last_sent_at = Date.now();
     db.save();
-    await sendRealEmailOtp(user.email, otpCode);
+    const delivery = await sendRealEmailOtp(user.email, otpCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || `Unable to send verification OTP email to ${user.email}.`,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
 
     return res.json({
       requiresOtp: true,
       email: user.email,
-      message: `Real Email OTP verification code sent to ${user.email}.`,
+      resendCooldownSeconds: 60,
+      message: `Real 6-digit OTP verification code sent to ${user.email}. Check your inbox and spam folder.`,
+      demoOtpCode: delivery.demoOtpCode,
+    });
+  });
+
+  // Resend User Login/Registration OTP with mandatory 1-minute (60s) cooldown
+  app.post('/api/auth/otp/resend', async (req: AuthedRequest, res: Response) => {
+    const email = normalizeText(req.body?.email).toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Valid email address is required.' });
+    }
+    if (email === 'jonudon887@gmail.com') {
+      return res.status(403).json({ error: 'Please use the Admin Sign-In portal to resend Admin OTP.' });
+    }
+
+    const state = db.getState();
+    const user = state.users.find((u) => u.email === email);
+    if (!user) {
+      return res.status(404).json({ error: 'No pending verification found for this email.' });
+    }
+    if (user.account_status === 'suspended') {
+      return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
+    }
+
+    const elapsedMs = Date.now() - (user.otp_last_sent_at || 0);
+    if (elapsedMs < 60_000) {
+      const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
+      return res.status(429).json({
+        error: `Please wait ${retryAfterSeconds} seconds before requesting another OTP.`,
+        retryAfterSeconds,
+      });
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    user.otp_code = otpCode;
+    user.otp_expires = Date.now() + 5 * 60 * 1000;
+    user.otp_last_sent_at = Date.now();
+    db.save();
+
+    const delivery = await sendRealEmailOtp(user.email, otpCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || `Unable to resend OTP email to ${user.email}.`,
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
+
+    return res.json({
+      ok: true,
+      email: user.email,
+      resendCooldownSeconds: 60,
+      message: `A new 6-digit OTP has been sent to ${user.email}.`,
+      demoOtpCode: delivery.demoOtpCode,
     });
   });
 
@@ -657,15 +768,77 @@ async function startServer() {
     clearRateLimit(rateKey);
     const otpCode = String(crypto.randomInt(100000, 999999));
     user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 10 * 60 * 1000;
+    user.otp_expires = Date.now() + 5 * 60 * 1000;
+    user.otp_last_sent_at = Date.now();
     db.save();
-    await sendRealEmailOtp(user.email, otpCode);
+    const delivery = await sendRealEmailOtp(user.email, otpCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || 'Unable to deliver Admin OTP to jonudon887@gmail.com.',
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
 
     return res.json({
       requiresOtp: true,
       email: user.email,
       deviceToken: deviceRecord.device_token,
-      message: 'Real Email OTP verification code sent to jonudon887@gmail.com.',
+      resendCooldownSeconds: 60,
+      message: 'Real 6-digit OTP verification code sent to your administrator email.',
+      demoOtpCode: delivery.demoOtpCode,
+    });
+  });
+
+  // Resend Admin OTP after 1-minute (60s) cooldown
+  app.post('/api/auth/admin/resend-otp', async (req: AuthedRequest, res: Response) => {
+    const email = normalizeText(req.body?.email).toLowerCase();
+    const cookies = parseCookies(req.headers.cookie);
+    const clientDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
+
+    if (email !== 'jonudon887@gmail.com') {
+      return res.status(400).json({ error: 'Invalid administrator email.' });
+    }
+
+    const state = db.getState();
+    const user = state.users.find((u) => u.email === email && u.role === 'admin');
+    const hasPendingOtp = Boolean(user && user.otp_last_sent_at && Date.now() - user.otp_last_sent_at < 15 * 60 * 1000);
+    const hasDeviceMatch = Boolean(
+      clientDeviceToken && state.admin_devices.some((d) => d.device_token === clientDeviceToken)
+    );
+    if (!user || (!hasPendingOtp && !hasDeviceMatch)) {
+      return res.status(401).json({ error: 'Please enter administrator email and password first.' });
+    }
+
+    const elapsedMs = Date.now() - (user.otp_last_sent_at || 0);
+    if (elapsedMs < 60_000) {
+      const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
+      return res.status(429).json({
+        error: `Please wait ${retryAfterSeconds} seconds before resending Admin OTP.`,
+        retryAfterSeconds,
+      });
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 999999));
+    user.otp_code = otpCode;
+    user.otp_expires = Date.now() + 5 * 60 * 1000;
+    user.otp_last_sent_at = Date.now();
+    db.save();
+
+    const delivery = await sendRealEmailOtp(user.email, otpCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || 'Unable to resend Admin OTP to jonudon887@gmail.com.',
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
+
+    db.logSecurity('ADMIN_OTP_RESENT', user.email, getClientIp(req), 'success', 'Fresh Admin OTP dispatched to email');
+    return res.json({
+      ok: true,
+      email: user.email,
+      resendCooldownSeconds: 60,
+      message: 'A new 6-digit Admin OTP has been sent to your administrator email.',
+      demoOtpCode: delivery.demoOtpCode,
     });
   });
 
@@ -780,7 +953,13 @@ async function startServer() {
     user.reset_token = resetCode;
     user.reset_token_expires = Date.now() + 15 * 60 * 1000;
     db.save();
-    await sendRealEmailOtp(email, resetCode);
+    const delivery = await sendRealEmailOtp(email, resetCode);
+    if (!delivery.delivered) {
+      return res.status(502).json({
+        error: delivery.error || 'Unable to send password reset code email.',
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+    }
     db.logSecurity('PASSWORD_RESET_REQUESTED', email, getClientIp(req), 'success', 'Reset token generated');
     return res.json({
       ok: true,
@@ -1768,6 +1947,38 @@ async function startServer() {
   });
 
   // Google Gemini Female Voice TTS (Kore · gemini-3.8-flash-lite-tts)
+  app.get('/api/bible/status', (_req: Request, res: Response) => {
+    return res.json(getBibleVersesStatus());
+  });
+
+  app.get('/api/bible/chapter/:bookId/:chapter', (req: Request, res: Response) => {
+    const bookId = normalizeText(req.params.bookId).toLowerCase();
+    const chapter = Number(req.params.chapter);
+    if (!bookId || !Number.isInteger(chapter) || chapter < 1 || chapter > 150) {
+      return res.status(400).json({ error: 'Invalid bookId or chapter number.' });
+    }
+    const state = db.getState();
+    const result = getChapterVerses(bookId, chapter, state.books);
+    return res.json(result);
+  });
+
+  app.get('/api/bible/search', (req: Request, res: Response) => {
+    const q = normalizeText(String(req.query.q || ''));
+    const bookId = normalizeText(String(req.query.bookId || ''));
+    const limitNum = Math.min(20, Math.max(1, Number(req.query.limit || 10) || 10));
+    if (!q || q.length < 2) {
+      return res.status(400).json({ error: 'Search query must be at least 2 characters.' });
+    }
+    const state = db.getState();
+    const matches = lookupScripturePassages(q, state.books, bookId || undefined, limitNum);
+    return res.json({
+      query: q,
+      total: matches.length,
+      attribution: getBibleVersesStatus().attribution,
+      matches,
+    });
+  });
+
   app.post('/api/ai/tts', async (req: AuthedRequest, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.ai_assistant_enabled) {

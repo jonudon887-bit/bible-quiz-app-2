@@ -116,6 +116,12 @@ export async function saveOfflineBook(bundle: OfflineBookBundle): Promise<void> 
   } catch {
     localStorage.setItem(`nbq_offline_${bundle.book_id}`, JSON.stringify(bundle));
   }
+  // Keep Jonu's offline SQLite database synchronized with downloaded Bible books
+  void import('../services/jonuOfflineSync.ts')
+    .then(({ syncBookBundleToJonuSqlite }) => syncBookBundleToJonuSqlite(bundle))
+    .catch(() => {
+      // non-fatal if SQLite wasm is initializing
+    });
 }
 
 export async function getOfflineBook(bookId: string): Promise<OfflineBookBundle | null> {
