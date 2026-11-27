@@ -45,7 +45,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   // Mandatory Email OTP state
   const [needsOtpVerify, setNeedsOtpVerify] = useState(false);
   const [otpCodeInput, setOtpCodeInput] = useState('');
-  const [demoOtpNotice, setDemoOtpNotice] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resendingOtp, setResendingOtp] = useState(false);
 
@@ -71,7 +70,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   // Forgot/Reset Password
   const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
   const [resetCode, setResetCode] = useState('');
-  const [demoCodeNotice, setDemoCodeNotice] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
   // 2FA Setup state for Admin
@@ -106,7 +104,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
           setNeedsOtpVerify(true);
           setResendCooldown(res.resendCooldownSeconds || 60);
           setSuccessMsg(res.message || 'OTP verification code sent to your email.');
-          if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
         }
       } else {
         const res = await apiRequest<{
@@ -148,7 +145,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
           setNeedsOtpVerify(true);
           setResendCooldown(res.resendCooldownSeconds || 60);
           setSuccessMsg(res.message || 'OTP verification code sent to your email.');
-          if (res.demoOtpCode) setDemoOtpNotice(res.demoOtpCode);
         }
       } else {
         const res = await apiRequest<{
@@ -239,12 +235,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setSuccessMsg('');
     setLoading(true);
     try {
-      const res = await apiRequest<{ message: string; demoResetCode?: string }>(
+      const res = await apiRequest<{ message: string }>(
         '/api/auth/forgot-password',
         { method: 'POST', body: JSON.stringify({ email }) }
       );
       setSuccessMsg(res.message);
-      if (res.demoResetCode) setDemoCodeNotice(res.demoResetCode);
       setResetStep('confirm');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to request reset.');
@@ -405,11 +400,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
   return (
     <div className="max-w-md mx-auto space-y-6">
       <div className="text-center space-y-2">
-        <div className="w-16 h-16 rounded-2xl overflow-hidden shadow-md mx-auto border-2 border-amber-500/30">
+        <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-xl mx-auto border-2 border-amber-500/60 bg-amber-950">
           <img
-            src="/assets/aistudio/file_000000005a64820782ef56389bdc6db7.jpg_8ae2e76d.jpeg"
-            alt="Nepali Bible Quiz Logo"
-            className="w-full h-full object-cover"
+            src="/src/assets/images/classic_royal_bible_logo_1795802086105.jpg"
+            alt="Nepali Bible Quiz Classic Royal Logo"
+            className="w-full h-full object-cover scale-105"
           />
         </div>
         <h1 className="text-2xl font-bold text-stone-900 dark:text-slate-100">
@@ -715,11 +710,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </form>
           ) : (
             <form onSubmit={handleResetPassword} className="space-y-4">
-              {demoCodeNotice && (
-                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs font-mono-tabular">
-                  Reset code: {demoCodeNotice}
-                </div>
-              )}
               <label className="block space-y-1.5">
                 <span className="text-xs font-medium text-stone-700 dark:text-slate-300">6-Digit Reset Code</span>
                 <input

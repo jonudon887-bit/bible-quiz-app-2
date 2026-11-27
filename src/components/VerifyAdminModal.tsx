@@ -169,8 +169,23 @@ export const VerifyAdminModal: React.FC<VerifyAdminModalProps> = ({ isOpen, onCl
         )}
 
         {demoOtpCode && (
-          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-900 text-xs font-mono text-amber-900 dark:text-amber-200 shadow-xs">
-            <span className="font-bold">Development / Server Console OTP:</span> {demoOtpCode}
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 space-y-1.5 shadow-xs">
+            <div className="font-bold flex items-center justify-between">
+              <span>Preview / Test OTP Code:</span>
+              <button
+                type="button"
+                onClick={() => setOtpCode(demoOtpCode)}
+                className="px-2 py-0.5 rounded bg-amber-600 text-white font-mono text-[10px] hover:bg-amber-700"
+              >
+                Auto-fill
+              </button>
+            </div>
+            <div className="font-mono text-lg tracking-widest font-bold text-amber-800 dark:text-amber-300 text-center py-1 bg-white dark:bg-slate-900 rounded border border-amber-200 dark:border-amber-900">
+              {demoOtpCode}
+            </div>
+            <p className="text-[11px] text-stone-500 dark:text-slate-400">
+              (Displayed because external SMTP mail relay is not configured in this preview environment).
+            </p>
           </div>
         )}
 

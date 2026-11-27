@@ -30,12 +30,13 @@ function buildOtpEmailHtml(otpCode: string, heading = 'Your Nepali Bible Quiz Ve
 }
 
 async function sendRealEmailOtp(toEmail: string, otpCode: string): Promise<EmailOtpDeliveryResult> {
+  const settings = db.getState().app_settings;
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   const resendFrom = (process.env.RESEND_FROM_EMAIL || 'Nepali Bible Quiz <onboarding@resend.dev>').trim();
-  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = Number(process.env.SMTP_PORT || 465);
-  const user = (process.env.SMTP_USER || process.env.GMAIL_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com').trim();
-  const rawSmtpPass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
+  const host = (settings.smtp_host || process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const port = Number(settings.smtp_port || process.env.SMTP_PORT || 465);
+  const user = (settings.smtp_user || process.env.SMTP_USER || process.env.GMAIL_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com').trim();
+  const rawSmtpPass = (settings.smtp_pass || process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
   const pass = host.includes('gmail.com') ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
 
   const attemptErrors: string[] = [];
@@ -930,6 +931,42 @@ async function startServer() {
       exp: Date.now() + 12 * 60 * 60 * 1000,
     });
     return res.json({ user: sanitizeUser(user), twoFactorEnabled: true, sessionToken });
+  });
+
+  app.post('/api/admin/smtp-test', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const { smtp_host, smtp_port, smtp_user, smtp_pass } = req.body || {};
+    const host = String(smtp_host || 'smtp.gmail.com').trim();
+    const port = Number(smtp_port || 465);
+    const user = String(smtp_user || req.currentUser!.email).trim();
+    const rawPass = String(smtp_pass || '').trim();
+    const pass = host.includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
+
+    if (!user || !pass) {
+      return res.status(400).json({ error: 'SMTP Username/Email and App Password are required.' });
+    }
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        auth: { user, pass },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
+      });
+
+      await transporter.sendMail({
+        from: `"Nepali Bible Quiz" <${user}>`,
+        to: user,
+        subject: 'Nepali Bible Quiz - SMTP Test Successful',
+        html: buildOtpEmailHtml('123456', 'SMTP Connection Test Successful! Your real email delivery is fully operational.'),
+      });
+
+      return res.json({ ok: true, message: `SMTP connection test successful! Test email sent to ${user}.` });
+    } catch (err) {
+      return res.status(400).json({ error: `SMTP test failed: ${err instanceof Error ? err.message : String(err)}` });
+    }
   });
 
   app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {

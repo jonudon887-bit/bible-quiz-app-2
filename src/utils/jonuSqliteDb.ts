@@ -308,9 +308,23 @@ class JonuSqliteRepository {
       return;
     }
 
-    const SQL = await initSqlJs({
-      locateFile: () => (typeof window === 'undefined' ? 'public/sql-wasm.wasm' : '/sql-wasm.wasm'),
-    });
+    let wasmBinary: ArrayBuffer | undefined = undefined;
+    try {
+      const resp = await fetch('/sql-wasm.wasm');
+      if (resp.ok) {
+        wasmBinary = await resp.arrayBuffer();
+      }
+    } catch {
+      // non-fatal fallback
+    }
+
+    const SQL = await initSqlJs(
+      wasmBinary
+        ? { wasmBinary }
+        : {
+            locateFile: (filename) => `/${filename}`,
+          }
+    );
     const existingBytes = await loadWebSqliteBytes();
     this.webDb = existingBytes ? new SQL.Database(existingBytes) : new SQL.Database();
     for (const stmt of SCHEMA_STATEMENTS) {

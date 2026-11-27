@@ -121,6 +121,12 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   openrouter_model: process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_FREE_MODELS[0],
   openrouter_free_models: [...DEFAULT_OPENROUTER_FREE_MODELS],
   support_email: 'support@nepalibiblequiz.org',
+  smtp_host: process.env.SMTP_HOST || 'smtp.gmail.com',
+  smtp_port: Number(process.env.SMTP_PORT || 465),
+  smtp_user: process.env.SMTP_USER || process.env.GMAIL_USER || 'jonudon887@gmail.com',
+  smtp_pass: process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '',
+  smtp_sender_email: process.env.SMTP_SENDER || 'jonudon887@gmail.com',
+  email_verification_enabled: true,
   privacy_policy_text:
     'We respect your privacy. Genesis (उत्पत्ति) is available offline and ad-free without creating an account. When you sign in to submit question requests, sync bookmarks, or store unlocked Bible books across devices using Firebase Cloud Firestore, we store your account profile, reading preferences, book unlock status, and offline download records.\n\nAdvertising & Consent (Google AdMob & UMP): On Android, this app displays non-intrusive anchored adaptive banner ads and optional user-initiated rewarded video ads via Google Mobile Ads SDK (AdMob) to support free distribution. Google AdMob may process your device Advertising ID, IP address, and ad interaction metrics under your Google User Messaging Platform (UMP) consent choices. You may review or withdraw ad personalization consent at any time from Settings -> Manage Ad Privacy & Consent. This app is intended for a general Christian audience and is not directed to children under 13 (COPPA tagForChildDirectedTreatment = false). Rewarded advertisement verification uses non-identifying verification challenge IDs and Google AdMob Server-Side Verification (SSV) signatures. You may export or permanently delete your account and associated personal data at any time from Settings.',
   terms_text:

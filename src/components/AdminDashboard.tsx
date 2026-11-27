@@ -556,6 +556,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const [testingSmtp, setTestingSmtp] = useState(false);
+  const handleTestSmtp = async () => {
+    setTestingSmtp(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>('/api/admin/smtp-test', {
+        method: 'POST',
+        body: JSON.stringify({
+          smtp_host: appForm.smtp_host,
+          smtp_port: appForm.smtp_port,
+          smtp_user: appForm.smtp_user,
+          smtp_pass: appForm.smtp_pass,
+        }),
+      });
+      notify(res.message || 'SMTP connection test successful!');
+    } catch (err) {
+      notifyErr(err);
+    } finally {
+      setTestingSmtp(false);
+    }
+  };
+
   const navItems: Array<{ id: AdminModule; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Overview', icon: <Activity className="w-4 h-4" /> },
     { id: 'questions', label: 'VIQ, DQ & HBQ Questions', icon: <Layers className="w-4 h-4" /> },
@@ -2167,6 +2188,68 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="w-full px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
               />
             </label>
+
+            {/* SMTP Settings Card for Real OTP Delivery */}
+            <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 space-y-3">
+              <div className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                Real SMTP Email &amp; OTP Configuration (Gmail / Custom SMTP)
+              </div>
+              <p className="text-xs text-stone-600 dark:text-slate-300">
+                Configure your SMTP server host, port, username, and App Password so real OTP verification emails are dispatched directly to your inbox.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">SMTP Host</span>
+                  <input
+                    type="text"
+                    value={appForm.smtp_host || 'smtp.gmail.com'}
+                    onChange={(e) => setAppForm((p) => ({ ...p, smtp_host: e.target.value }))}
+                    placeholder="smtp.gmail.com"
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs font-mono-tabular"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">SMTP Port</span>
+                  <input
+                    type="number"
+                    value={appForm.smtp_port || 465}
+                    onChange={(e) => setAppForm((p) => ({ ...p, smtp_port: Number(e.target.value) || 465 }))}
+                    placeholder="465"
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs font-mono-tabular"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">SMTP Username / Email</span>
+                  <input
+                    type="email"
+                    value={appForm.smtp_user || 'jonudon887@gmail.com'}
+                    onChange={(e) => setAppForm((p) => ({ ...p, smtp_user: e.target.value }))}
+                    placeholder="jonudon887@gmail.com"
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs font-mono-tabular"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">SMTP App Password</span>
+                  <input
+                    type="password"
+                    value={appForm.smtp_pass || ''}
+                    onChange={(e) => setAppForm((p) => ({ ...p, smtp_pass: e.target.value }))}
+                    placeholder="16-character Gmail App Password"
+                    className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-300 dark:border-slate-700 text-xs font-mono-tabular"
+                  />
+                </label>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  disabled={testingSmtp}
+                  onClick={handleTestSmtp}
+                  className="min-h-[38px] px-4 py-2 rounded-lg bg-stone-900 dark:bg-amber-700 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  {testingSmtp ? 'Testing SMTP Connection...' : 'Test SMTP Connection & Send Test Email'}
+                </button>
+              </div>
+            </div>
 
             <button
               type="submit"

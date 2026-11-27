@@ -108,11 +108,11 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-slate-800">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 shadow-xs border border-amber-500/30">
+            <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 shadow-md border-2 border-amber-500/60 bg-amber-950">
               <img
-                src="/assets/aistudio/file_000000005a64820782ef56389bdc6db7.jpg_8ae2e76d.jpeg"
-                alt="Nepali Bible Quiz Logo"
-                className="w-full h-full object-cover"
+                src="/src/assets/images/classic_royal_bible_logo_1795802086105.jpg"
+                alt="Nepali Bible Quiz Classic Royal Logo"
+                className="w-full h-full object-cover scale-105"
               />
             </div>
             <div className="min-w-0">

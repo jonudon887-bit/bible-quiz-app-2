@@ -135,6 +135,12 @@ export interface AppSettings {
   openrouter_model: string;
   openrouter_free_models: string[];
   support_email: string;
+  smtp_host?: string;
+  smtp_port?: number;
+  smtp_user?: string;
+  smtp_pass?: string;
+  smtp_sender_email?: string;
+  email_verification_enabled?: boolean;
   privacy_policy_text: string;
   terms_text: string;
   about_text: string;
