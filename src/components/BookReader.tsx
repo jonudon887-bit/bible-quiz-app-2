@@ -27,6 +27,7 @@ import {
   saveOfflineBook,
   verifyBundleChecksum,
 } from '../utils/offlineDb.ts';
+import { speakWithJonuFemaleVoice, stopJonuVoice } from '../utils/jonuVoice.ts';
 import {
   extractChapterFromRef,
   extractChaptersFromQuestions,
@@ -84,9 +85,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
   const [speakingQuestionId, setSpeakingQuestionId] = useState<string | null>(null);
 
   const stopSpeech = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopJonuVoice();
     setSpeakingQuestionId(null);
   };
 
@@ -96,46 +95,28 @@ export const BookReader: React.FC<BookReaderProps> = ({
     };
   }, []);
 
-  const handleSpeakQuestion = (q: QuizQuestion) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      alert('Speech synthesis is not supported in your browser.');
-      return;
-    }
-
+  const handleSpeakQuestion = async (q: QuizQuestion) => {
     if (speakingQuestionId === q.question_id) {
       stopSpeech();
       return;
     }
-
-    window.speechSynthesis.cancel();
+    stopSpeech();
     setSpeakingQuestionId(q.question_id);
 
     const isRevealed = readingMode === 'direct' || revealedIds.has(q.question_id);
-    const textToSpeak = `Question ${q.question_number}. ${q.question_text}. ${
-      isRevealed && q.answer_text ? `Answer. ${q.answer_text}` : ''
+    const textToSpeak = `प्रश्न ${q.question_number}। ${q.question_text} ${
+      isRevealed && q.answer_text ? `उत्तर। ${q.answer_text}` : ''
     }`;
 
-    const utterance = new SpeechSynthesisUtterance(textToSpeak);
-    utterance.rate = 0.9;
-    utterance.pitch = 1.0;
-
-    const voices = window.speechSynthesis.getVoices();
-    const targetVoice = voices.find(
-      (v) => v.lang.includes('ne') || v.lang.includes('hi') || v.lang.includes('en')
-    );
-    if (targetVoice) {
-      utterance.voice = targetVoice;
+    try {
+      await speakWithJonuFemaleVoice(textToSpeak, {
+        onStart: () => setSpeakingQuestionId(q.question_id),
+        onEnd: () => setSpeakingQuestionId(null),
+        onError: () => setSpeakingQuestionId(null),
+      });
+    } catch {
+      setSpeakingQuestionId(null);
     }
-
-    utterance.onend = () => {
-      setSpeakingQuestionId(null);
-    };
-
-    utterance.onerror = () => {
-      setSpeakingQuestionId(null);
-    };
-
-    window.speechSynthesis.speak(utterance);
   };
 
   const illustration = useMemo(

@@ -1731,13 +1731,13 @@ async function synthesizeChunkWithGemini(
 
   const part: Record<string, unknown> = includeSpeechMetadata
     ? {
-        text: textChunk,
+        text: `[Expressive Narrator Directive: ${JONU_TTS_NARRATOR_INSTRUCTION}]\n\nRead the following passage aloud with deep human emotion, warmth, and natural flow:\n${textChunk}`,
         speechMetadata: {
           style: JONU_TTS_NARRATOR_INSTRUCTION,
         },
       }
     : {
-        text: textChunk,
+        text: `Read aloud with warm human emotion: ${textChunk}`,
       };
 
   const config: Record<string, unknown> = {
@@ -1792,7 +1792,7 @@ async function synthesizeWithNeuralFemaleFallback(cleanText: string): Promise<{
     const audioBuffer = await withTimeout(
       new Promise<Buffer>((resolve, reject) => {
         const { audioStream } = tts.toStream(cleanText, {
-          rate: 0.98,
+          rate: 0.96,
           pitch: '+2Hz',
         });
         const parts: Buffer[] = [];
