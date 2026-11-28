@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -9,8 +8,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Cloud,
-  CloudOff,
   Copy,
   Database,
   Eye,
@@ -33,19 +30,6 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import {
-  auth,
-  signInWithFirebaseGoogle,
-  signOutFirebase,
-  type FirebaseUser,
-} from '@/firebase';
-import {
-  deleteUserConversation,
-  listUserConversations,
-  loadConversationMessages,
-  saveConversationTurn,
-  type CloudConversationSummary,
-} from '@/services/firestoreConversations';
 import { syncJonuOfflineDatabase } from '@/services/jonuOfflineSync';
 import type { AiProviderId, BibleBook, QuestionCategory } from '@/types';
 import { apiRequest } from '@/utils/api';
@@ -275,13 +259,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const speechRecAvailable = Boolean(getSpeechRecognitionConstructor());
   const ttsAvailable = true;
 
-  // Firebase Google Auth + Firestore Private Conversation Sync
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [cloudConversations, setCloudConversations] = useState<CloudConversationSummary[]>([]);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudNotice, setCloudNotice] = useState('');
-  const [syncedConvIds, setSyncedConvIds] = useState<Set<string>>(() => new Set());
-
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const chatScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const arrivalTimerRef = useRef<number | null>(null);
@@ -369,29 +346,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       setSelectedCategory(contextCategory);
     }
   }, [contextCategory]);
-
-  // Listen to Firebase Auth state and load cloud conversations
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      setFirebaseUser(fbUser);
-      if (fbUser && fbUser.emailVerified && isOnline) {
-        setCloudSyncing(true);
-        try {
-          const list = await listUserConversations(fbUser.uid);
-          setCloudConversations(list);
-          setSyncedConvIds(new Set(list.map((c: CloudConversationSummary) => c.conversationId)));
-          setCloudNotice('');
-        } catch {
-          setCloudNotice('Cloud history unavailable offline; using local history.');
-        } finally {
-          setCloudSyncing(false);
-        }
-      } else {
-        setCloudConversations([]);
-      }
-    });
-    return () => unsub();
-  }, [isOnline]);
 
   // Fetch non-secret Dual AI status
   useEffect(() => {
@@ -594,27 +548,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     }
   };
 
-  // ==================== CLOUD SYNC & SESSION ACTIONS ====================
-  const handleFirebaseSignIn = async () => {
-    setCloudNotice('');
-    try {
-      const u = await signInWithFirebaseGoogle();
-      setFirebaseUser(u);
-    } catch (err) {
-      setCloudNotice(
-        err instanceof Error
-          ? `Google Sign-In skipped (${err.message.slice(0, 80)}). Local chat history still works.`
-          : 'Google Sign-In failed. Local chat history remains active.'
-      );
-    }
-  };
-
-  const handleFirebaseSignOut = async () => {
-    await signOutFirebase();
-    setFirebaseUser(null);
-    setCloudConversations([]);
-  };
-
+  // ==================== SESSION ACTIONS ====================
   const handleNewChat = () => {
     stopSpeaking();
     stopListening();
@@ -660,51 +594,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     setActiveSession(session);
     setSelectedBookId(session.book_id || '');
     setHistoryOpen(false);
-  };
-
-  const handleLoadCloudConversation = async (summary: CloudConversationSummary) => {
-    if (!firebaseUser) return;
-    stopSpeaking();
-    setPendingChatQuestion(null);
-    setCloudSyncing(true);
-    setError('');
-    try {
-      const cloudMsgs = await loadConversationMessages(firebaseUser.uid, summary.conversationId);
-      const mapped: ChatMessage[] = cloudMsgs.map((m) => {
-        const provider: AiProviderId | undefined =
-          m.provider === 'freellmapi' || m.provider === 'gemini' || m.provider === 'openrouter'
-            ? m.provider
-            : undefined;
-        const providerTitle =
-          provider === 'freellmapi'
-            ? 'FreeLLMAPI'
-            : provider === 'openrouter'
-            ? 'OpenRouter Secondary'
-            : 'Google Gemini';
-        return {
-          id: m.messageId,
-          role: m.role,
-          content: m.content,
-          provider,
-          model: m.model,
-          meta: provider ? `${providerTitle} · ${m.model || 'free'}` : undefined,
-          createdAt: m.createdAtIso,
-        };
-      });
-      setActiveSession({
-        session_id: summary.conversationId,
-        title: summary.title,
-        book_id: summary.bookId,
-        messages: mapped.length > 0 ? mapped : [createGreetingMessage()],
-        updated_at: summary.updatedAtIso,
-      });
-      setSelectedBookId(summary.bookId || '');
-      setHistoryOpen(false);
-    } catch {
-      setError('Could not load conversation from Cloud Firestore.');
-    } finally {
-      setCloudSyncing(false);
-    }
   };
 
   const handleLoadSqliteConversation = async (conv: JonuSqliteConversationRow) => {
@@ -758,19 +647,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       setSqliteConversations((prev) => prev.filter((c) => c.session_id !== sessionId));
     } catch {
       // ignore
-    }
-    if (firebaseUser && syncedConvIds.has(sessionId)) {
-      try {
-        await deleteUserConversation(firebaseUser.uid, sessionId);
-        setCloudConversations((prev) => prev.filter((c) => c.conversationId !== sessionId));
-        setSyncedConvIds((prev) => {
-          const next = new Set(prev);
-          next.delete(sessionId);
-          return next;
-        });
-      } catch {
-        // ignore if already removed
-      }
     }
     if (activeSession.session_id === sessionId) {
       setActiveSession(createFreshSession(selectedBookId));
@@ -1257,35 +1133,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       if (communicationMode === 'voice' && autoSpeakReplies && ttsAvailable) {
         speakMessage(assistantMsg.id, assistantMsg.content);
       }
-
-      // Persist turn to private Cloud Firestore if authenticated via Firebase Google Auth
-      if (firebaseUser && firebaseUser.emailVerified && currentUserMsg) {
-        const isNewCloud = !syncedConvIds.has(activeSession.session_id);
-        const targetConvId = activeSession.session_id;
-        saveConversationTurn({
-          uid: firebaseUser.uid,
-          conversationId: targetConvId,
-          isNewConversation: isNewCloud,
-          title: nextTitle,
-          bookId: selectedBookId,
-          totalMessageCount: workingMessages.length + 1,
-          userMessage: { id: currentUserMsg.id, content: currentUserMsg.content },
-          assistantMessage: {
-            id: assistantMsg.id,
-            content: assistantMsg.content,
-            provider: usedProvider,
-            model: usedModel,
-          },
-        })
-          .then(async () => {
-            setSyncedConvIds((prev) => new Set(prev).add(targetConvId));
-            const updatedList = await listUserConversations(firebaseUser.uid);
-            setCloudConversations(updatedList);
-          })
-          .catch(() => {
-            setCloudNotice('Could not sync latest message to Firestore; kept safely in local storage.');
-          });
-      }
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         if (assembledReply.trim()) {
@@ -1491,8 +1338,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const effectiveBrainMode: 'offline_db' | 'online_ai' = !isOnline ? 'offline_db' : brainMode;
   const totalSavedHistoryCount = Math.max(
     sessions.length,
-    sqliteConversations.length,
-    firebaseUser ? cloudConversations.length : 0
+    sqliteConversations.length
   );
   const progressBooksToRender =
     progressBookFilter === 'downloaded'
@@ -1770,34 +1616,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               </div>
             )}
           </div>
-
-          {/* Firebase Google Cloud Sync Status */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {firebaseUser ? (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-800 dark:text-emerald-300">
-                <Cloud className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate max-w-[180px]">
-                  {cloudSyncing ? 'Syncing...' : `Synced: ${firebaseUser.email || 'Google'}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleFirebaseSignOut}
-                  className="ml-1 underline hover:no-underline font-medium"
-                >
-                  Sign out
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleFirebaseSignIn}
-                className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 hover:border-amber-600 text-xs font-medium text-stone-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <CloudOff className="w-3.5 h-3.5 text-stone-400" />
-                <span>Sync Chats via Google</span>
-              </button>
-            )}
-          </div>
         </div>
       )}
 
@@ -1849,23 +1667,14 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         </div>
       )}
 
-      {cloudNotice && (
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-stone-100 dark:bg-slate-800 text-xs text-stone-600 dark:text-slate-300">
-          <span>{cloudNotice}</span>
-          <button type="button" onClick={() => setCloudNotice('')}>
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Collapsible Chat History Panel (SQLite Local + Cloud Firestore + Local Sessions) */}
+      {/* Collapsible Chat History Panel (SQLite Local + Local Sessions) */}
       {historyOpen && (
         <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-stone-900 dark:text-slate-100 flex items-center gap-2">
               <History className="w-4 h-4 text-amber-700 dark:text-amber-400" />
               <span>
-                Saved Bible Study Conversations (Offline SQLite{firebaseUser ? ' + Cloud' : ''})
+                Saved Bible Study Conversations (Offline SQLite)
               </span>
             </h2>
             <div className="flex items-center gap-2">
@@ -1936,54 +1745,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             </div>
           )}
 
-          {firebaseUser && cloudConversations.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
-                <Cloud className="w-3.5 h-3.5" />
-                <span>Private Cloud History ({cloudConversations.length})</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-                {cloudConversations.map((c: any) => {
-                  const isCurrent = c.conversationId === activeSession.session_id;
-                  const cBook = books.find((b) => b.book_id === c.bookId);
-                  return (
-                    <div
-                      key={c.conversationId}
-                      className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border ${
-                        isCurrent
-                          ? 'bg-amber-50/70 border-amber-500 dark:bg-amber-950/40 dark:border-amber-700'
-                          : 'bg-stone-50 dark:bg-slate-950 border-stone-200 dark:border-slate-800'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleLoadCloudConversation(c)}
-                        className="flex-1 min-w-0 text-left space-y-0.5 py-0.5"
-                      >
-                        <div className="text-xs font-semibold font-nepali text-stone-900 dark:text-slate-100 truncate">
-                          {c.title}
-                        </div>
-                        <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
-                          {cBook ? `${cBook.nepali_name} · ` : ''}
-                          {c.messageCount} msgs · {new Date(c.updatedAtIso).toLocaleDateString()}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSession(c.conversationId)}
-                        className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-stone-400 hover:text-red-600"
-                        aria-label="Delete cloud conversation"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {sessions.length === 0 && sqliteConversations.length === 0 && cloudConversations.length === 0 ? (
+          {sessions.length === 0 && sqliteConversations.length === 0 ? (
             <p className="text-xs text-stone-500 dark:text-slate-400 py-2">
               No saved conversations yet. Ask a Bible question below and your study chats will be saved locally in SQLite.
             </p>

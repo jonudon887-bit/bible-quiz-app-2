@@ -3,7 +3,6 @@ export type PublicationStatus = 'Draft' | 'Published';
 export type ReadingMode = 'direct' | 'indirect';
 export type ThemeMode = 'light' | 'dark';
 export type Testament = 'OT' | 'NT';
-export type UserRole = 'user' | 'admin';
 export type RequestStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface BibleBook {
@@ -72,17 +71,6 @@ export interface UserPreferences {
   search_category_pref: 'ALL' | QuestionCategory;
 }
 
-export interface UserAccount {
-  user_id: string;
-  name: string;
-  email: string;
-  role: UserRole;
-  account_status: 'active' | 'suspended';
-  two_factor_enabled: boolean;
-  created_at: string;
-  preferences: UserPreferences;
-}
-
 export interface AdSettings {
   ads_enabled: boolean;
   test_mode: boolean;
@@ -127,7 +115,7 @@ export type AiProviderId = 'freellmapi' | 'gemini' | 'openrouter';
 
 export interface AppSettings {
   app_name: string;
-  registration_enabled: boolean;
+  admin_dashboard_enabled: boolean;
   ai_assistant_enabled: boolean;
   ai_provider: AiProviderId;
   freellmapi_model?: string;
@@ -135,12 +123,6 @@ export interface AppSettings {
   openrouter_model: string;
   openrouter_free_models: string[];
   support_email: string;
-  smtp_host?: string;
-  smtp_port?: number;
-  smtp_user?: string;
-  smtp_pass?: string;
-  smtp_sender_email?: string;
-  email_verification_enabled?: boolean;
   privacy_policy_text: string;
   terms_text: string;
   about_text: string;
@@ -233,16 +215,6 @@ export interface ActivityLog {
   admin_email: string;
   action: string;
   target_id: string;
-  details: string;
-  timestamp: string;
-}
-
-export interface SecurityLog {
-  log_id: string;
-  event_type: string;
-  actor_email: string;
-  ip_address: string;
-  status: 'success' | 'blocked' | 'failed';
   details: string;
   timestamp: string;
 }

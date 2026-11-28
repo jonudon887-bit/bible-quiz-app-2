@@ -4,22 +4,18 @@ import {
   Bookmark,
   Download,
   FileText,
-  HelpCircle,
   History,
   Home,
   Info,
   Library,
-  LogIn,
   Mail,
   MessageSquarePlus,
   Search,
   Settings,
   ShieldCheck,
   Sparkles,
-  UserCheck,
   X,
 } from 'lucide-react';
-import type { UserAccount } from '../types.ts';
 
 export type AppRoute =
   | 'home'
@@ -34,7 +30,6 @@ export type AppRoute =
   | 'privacy'
   | 'terms'
   | 'support'
-  | 'auth'
   | 'request-question'
   | 'holl-bible'
   | 'ai-assistant'
@@ -45,8 +40,7 @@ interface DrawerNavProps {
   onClose: () => void;
   activeRoute: AppRoute;
   onNavigate: (route: AppRoute) => void;
-  onOpenAdminLogin?: () => void;
-  user: UserAccount | null;
+  adminDashboardEnabled: boolean;
 }
 
 export const DrawerNav: React.FC<DrawerNavProps> = ({
@@ -54,8 +48,7 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
   onClose,
   activeRoute,
   onNavigate,
-  onOpenAdminLogin,
-  user,
+  adminDashboardEnabled,
 }) => {
   if (!open) return null;
 
@@ -79,7 +72,9 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
     icon: React.ReactNode;
     onCustomClick?: () => void;
   }> = [
-    { id: 'admin', route: 'admin', label: 'Admin', icon: <ShieldCheck className="w-4 h-4 text-amber-600" /> },
+    ...(adminDashboardEnabled
+      ? [{ id: 'admin', route: 'admin' as AppRoute, label: 'Admin', icon: <ShieldCheck className="w-4 h-4 text-amber-600" /> }]
+      : []),
     { id: 'about', route: 'about', label: 'About the App', icon: <Info className="w-4 h-4" /> },
     { id: 'privacy', route: 'privacy', label: 'Privacy Policy', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'terms', route: 'terms', label: 'Terms and Conditions', icon: <FileText className="w-4 h-4" /> },
@@ -107,20 +102,21 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
         aria-label="Main navigation drawer"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-slate-800">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 shadow-md border-2 border-amber-500/60 bg-amber-950">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 shadow-md border-2 border-amber-500/70 bg-[#4D170F]">
               <img
-                src="/src/assets/images/classic_royal_bible_logo_1795802086105.jpg"
-                alt="Nepali Bible Quiz Classic Royal Logo"
-                className="w-full h-full object-cover scale-105"
+                src="/src/assets/images/nepali_bible_logo_1795804772428.jpg"
+                alt="Nepali Bible Quiz Logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-110"
               />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-stone-900 dark:text-slate-100 truncate">
+              <div className="text-base font-bold text-stone-900 dark:text-slate-100 truncate">
                 Nepali Bible Quiz
               </div>
-              <div className="text-xs text-stone-500 dark:text-slate-400 font-nepali truncate">
-                नेपाली बाइबल प्रश्नोत्तर
+              <div className="text-xs text-stone-600 dark:text-slate-400 font-nepali leading-snug">
+                नेपाली बाइबल प्रश्नोत्तर · सजिलो र स्पष्ट
               </div>
             </div>
           </div>

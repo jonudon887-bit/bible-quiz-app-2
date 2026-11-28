@@ -25,7 +25,6 @@ import type {
   ReadingHistoryItem,
   ReadingMode,
   ThemeMode,
-  UserAccount,
   UserPreferences,
 } from '../types.ts';
 import {
@@ -377,18 +376,14 @@ export const ReadingHistoryView: React.FC<HistoryViewProps> = ({
 
 interface SettingsViewProps {
   preferences: UserPreferences;
-  user: UserAccount | null;
   onUpdatePreferences: (next: Partial<UserPreferences>) => void;
   onNavigate: (route: any) => void;
-  onLogout: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   preferences,
-  user,
   onUpdatePreferences,
   onNavigate,
-  onLogout,
 }) => {
   const [privacyStatusMsg, setPrivacyStatusMsg] = useState('');
 
@@ -585,22 +580,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             Terms &amp; Conditions
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('auth')}
-            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-medium hover:bg-stone-50 dark:hover:bg-slate-800"
-          >
-            Account Settings
-          </button>
-          {user && (
-            <button
-              type="button"
-              onClick={onLogout}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-            >
-              Sign Out
-            </button>
-          )}
         </div>
       </div>
     </div>
@@ -654,7 +633,7 @@ export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings 
       {mode === 'support' && (
         <div className="space-y-4 text-sm text-stone-700 dark:text-slate-300">
           <p>
-            For question corrections, church quiz partnerships, account deletion requests, or technical help, reach our team directly:
+            For question corrections, church quiz partnerships, feedback, or technical help, reach our team directly:
           </p>
           <a
             href={`mailto:${appSettings.support_email}`}

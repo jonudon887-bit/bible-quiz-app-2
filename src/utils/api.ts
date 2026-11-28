@@ -1,32 +1,5 @@
 import { getInstallationId } from './offlineDb.ts';
 
-const SESSION_TOKEN_KEY = 'nbq_session_token';
-
-export function getSessionToken(): string | null {
-  try {
-    return localStorage.getItem(SESSION_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setSessionToken(token: string | undefined | null): void {
-  if (!token) return;
-  try {
-    localStorage.setItem(SESSION_TOKEN_KEY, token);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function clearSessionToken(): void {
-  try {
-    localStorage.removeItem(SESSION_TOKEN_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export async function apiRequest<T>(
   url: string,
   options: RequestInit = {}
@@ -36,15 +9,10 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
   headers.set('X-Installation-Id', getInstallationId());
-  const sessionToken = getSessionToken();
-  if (sessionToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${sessionToken}`);
-  }
 
   const res = await fetch(url, {
     ...options,
     headers,
-    credentials: 'include',
   });
 
   const contentType = res.headers.get('content-type') || '';
@@ -63,14 +31,10 @@ export async function apiRequest<T>(
   return (await res.text()) as unknown as T;
 }
 
-export async function downloadAuthenticatedFile(url: string, fallbackFilename: string): Promise<void> {
+export async function downloadAdminFile(url: string, fallbackFilename: string): Promise<void> {
   const headers = new Headers();
   headers.set('X-Installation-Id', getInstallationId());
-  const sessionToken = getSessionToken();
-  if (sessionToken) {
-    headers.set('Authorization', `Bearer ${sessionToken}`);
-  }
-  const res = await fetch(url, { headers, credentials: 'include' });
+  const res = await fetch(url, { headers });
   if (!res.ok) {
     let errMsg = `Download failed (${res.status})`;
     try {

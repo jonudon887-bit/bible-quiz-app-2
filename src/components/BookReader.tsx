@@ -27,8 +27,6 @@ import {
   saveOfflineBook,
   verifyBundleChecksum,
 } from '../utils/offlineDb.ts';
-import { auth } from '../firebase.ts';
-import { saveBookDownloadToFirestore } from '../services/firestoreBookRecords.ts';
 import {
   extractChapterFromRef,
   extractChaptersFromQuestions,
@@ -194,16 +192,6 @@ export const BookReader: React.FC<BookReaderProps> = ({
               dq_questions: dqList,
               hbq_questions: hbqList,
             });
-            const uid = auth.currentUser?.uid;
-            if (uid && auth.currentUser?.emailVerified) {
-              void saveBookDownloadToFirestore({
-                uid,
-                bookId: book.book_id,
-                contentVersion: data.content_version,
-                fileChecksum: data.file_checksum,
-                isFreeBook: book.is_free,
-              }).catch(() => {});
-            }
           }
           setViqQuestions(viqList);
           setDqQuestions(dqList);
@@ -562,7 +550,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
             yet for {book.english_name}
           </div>
           <p className="text-sm text-stone-500 dark:text-slate-400 max-w-md mx-auto">
-            Administrators can add or import {activeCategory} questions in the CMS, or signed-in members can submit a question request for review.
+            Administrators can add or import {activeCategory} questions in the CMS, or anyone can submit a question request for review.
           </p>
           <button
             type="button"

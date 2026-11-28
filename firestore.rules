@@ -31,6 +31,332 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId && request.auth.token.email_verified == true;
     }
 
+    function isAdminDashboardOn() {
+      return !exists(/databases/$(database)/documents/settings/app)
+        || get(/databases/$(database)/documents/settings/app).data.admin_dashboard_enabled == true;
+    }
+
+    function isValidBookDoc(data, bookId) {
+      return data.keys().hasAll([
+          'book_id',
+          'book_order',
+          'nepali_name',
+          'english_name',
+          'testament',
+          'is_free',
+          'illustration_id',
+          'content_version',
+          'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'book_id',
+          'book_order',
+          'nepali_name',
+          'english_name',
+          'testament',
+          'is_free',
+          'illustration_id',
+          'content_version',
+          'updated_at'
+        ])
+        && isValidBookId(data.book_id)
+        && data.book_id == bookId
+        && data.book_order is int
+        && data.book_order >= 1
+        && data.book_order <= 66
+        && data.nepali_name is string
+        && data.nepali_name.size() >= 1
+        && data.nepali_name.size() <= 120
+        && data.english_name is string
+        && data.english_name.size() >= 1
+        && data.english_name.size() <= 120
+        && data.testament in ['OT', 'NT']
+        && data.is_free is bool
+        && (bookId != 'genesis' || data.is_free == true)
+        && data.illustration_id is string
+        && data.illustration_id.size() >= 2
+        && data.illustration_id.size() <= 128
+        && data.content_version is int
+        && data.content_version >= 1
+        && data.content_version <= 1000000
+        && data.updated_at is string
+        && data.updated_at.size() >= 4
+        && data.updated_at.size() <= 64;
+    }
+
+    function isValidQuizQuestion(data, questionId) {
+      return data.keys().hasAll([
+          'question_id',
+          'book_id',
+          'category',
+          'question_number',
+          'question_text',
+          'answer_text',
+          'publication_status',
+          'created_at',
+          'updated_at'
+        ])
+        && data.keys().hasOnly([
+          'question_id',
+          'book_id',
+          'category',
+          'question_number',
+          'chapter_ref',
+          'question_text',
+          'answer_text',
+          'publication_status',
+          'created_at',
+          'updated_at'
+        ])
+        && isValidId(data.question_id)
+        && data.question_id == questionId
+        && isValidBookId(data.book_id)
+        && data.category in ['VIQ', 'DQ', 'HBQ']
+        && data.question_number is int
+        && data.question_number >= 1
+        && data.question_number <= 100000
+        && (!('chapter_ref' in data) || (data.chapter_ref is string && data.chapter_ref.size() <= 200))
+        && data.question_text is string
+        && data.question_text.size() >= 1
+        && data.question_text.size() <= 2000
+        && data.answer_text is string
+        && data.answer_text.size() >= 1
+        && data.answer_text.size() <= 5000
+        && data.publication_status in ['Draft', 'Published']
+        && data.created_at is string
+        && data.created_at.size() >= 4
+        && data.created_at.size() <= 64
+        && data.updated_at is string
+        && data.updated_at.size() >= 4
+        && data.updated_at.size() <= 64;
+    }
+
+    function isValidQuestionRequest(data, requestId) {
+      return data.keys().hasAll([
+          'request_id',
+          'user_id',
+          'user_email',
+          'user_name',
+          'book_id',
+          'category',
+          'question_text',
+          'answer_text',
+          'status',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'request_id',
+          'user_id',
+          'user_email',
+          'user_name',
+          'book_id',
+          'category',
+          'chapter_ref',
+          'question_text',
+          'answer_text',
+          'status',
+          'admin_note',
+          'reviewed_at',
+          'reviewed_by',
+          'created_at'
+        ])
+        && isValidId(data.request_id)
+        && data.request_id == requestId
+        && data.user_id is string
+        && data.user_id.size() >= 1
+        && data.user_id.size() <= 128
+        && data.user_email is string
+        && data.user_email.size() <= 128
+        && data.user_name is string
+        && data.user_name.size() >= 1
+        && data.user_name.size() <= 100
+        && isValidBookId(data.book_id)
+        && data.category in ['VIQ', 'DQ', 'HBQ']
+        && (!('chapter_ref' in data) || (data.chapter_ref is string && data.chapter_ref.size() <= 200))
+        && data.question_text is string
+        && data.question_text.size() >= 5
+        && data.question_text.size() <= 1000
+        && data.answer_text is string
+        && data.answer_text.size() >= 2
+        && data.answer_text.size() <= 2500
+        && data.status in ['Pending', 'Approved', 'Rejected']
+        && (!('admin_note' in data) || (data.admin_note is string && data.admin_note.size() <= 1000))
+        && (!('reviewed_at' in data) || (data.reviewed_at is string && data.reviewed_at.size() <= 64))
+        && (!('reviewed_by' in data) || (data.reviewed_by is string && data.reviewed_by.size() <= 64))
+        && data.created_at is string
+        && data.created_at.size() >= 4
+        && data.created_at.size() <= 64;
+    }
+
+    function isValidIllustration(data, illustrationId) {
+      return data.keys().hasAll([
+          'illustration_id',
+          'title',
+          'nepali_caption',
+          'url',
+          'category_tag',
+          'is_builtin',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'illustration_id',
+          'title',
+          'nepali_caption',
+          'url',
+          'category_tag',
+          'is_builtin',
+          'created_at'
+        ])
+        && isValidId(data.illustration_id)
+        && data.illustration_id == illustrationId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.nepali_caption is string
+        && data.nepali_caption.size() >= 1
+        && data.nepali_caption.size() <= 300
+        && data.url is string
+        && data.url.size() >= 1
+        && data.url.size() <= 1024
+        && data.category_tag is string
+        && data.category_tag.size() >= 1
+        && data.category_tag.size() <= 100
+        && data.is_builtin is bool
+        && data.created_at is string
+        && data.created_at.size() >= 4
+        && data.created_at.size() <= 64;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasOnly([
+          'setting_id',
+          'app_name',
+          'admin_dashboard_enabled',
+          'ai_assistant_enabled',
+          'ai_provider',
+          'freellmapi_model',
+          'gemini_model',
+          'openrouter_model',
+          'openrouter_free_models',
+          'support_email',
+          'privacy_policy_text',
+          'terms_text',
+          'about_text',
+          'updated_at'
+        ])
+        && data.admin_dashboard_enabled is bool
+        && (!('ai_assistant_enabled' in data) || data.ai_assistant_enabled is bool)
+        && (!('app_name' in data) || (data.app_name is string && data.app_name.size() <= 120))
+        && (!('ai_provider' in data) || (data.ai_provider is string && data.ai_provider in ['freellmapi', 'gemini', 'openrouter']))
+        && (!('freellmapi_model' in data) || (data.freellmapi_model is string && data.freellmapi_model.size() <= 128))
+        && (!('gemini_model' in data) || (data.gemini_model is string && data.gemini_model.size() <= 128))
+        && (!('openrouter_model' in data) || (data.openrouter_model is string && data.openrouter_model.size() <= 128))
+        && (!('openrouter_free_models' in data) || (data.openrouter_free_models is list && data.openrouter_free_models.size() <= 20))
+        && (!('support_email' in data) || (data.support_email is string && data.support_email.size() <= 128))
+        && (!('privacy_policy_text' in data) || (data.privacy_policy_text is string && data.privacy_policy_text.size() <= 8000))
+        && (!('terms_text' in data) || (data.terms_text is string && data.terms_text.size() <= 8000))
+        && (!('about_text' in data) || (data.about_text is string && data.about_text.size() <= 8000));
+    }
+
+    function isValidAdSettings(data) {
+      return data.keys().hasOnly([
+          'setting_id',
+          'ads_enabled',
+          'test_mode',
+          'banner_enabled',
+          'rewarded_enabled',
+          'app_id',
+          'banner_ad_unit_id',
+          'rewarded_ad_unit_id',
+          'child_directed_treatment',
+          'under_age_of_consent',
+          'strict_ssv_required',
+          'updated_at'
+        ])
+        && data.ads_enabled is bool
+        && (!('test_mode' in data) || data.test_mode is bool)
+        && (!('banner_enabled' in data) || data.banner_enabled is bool)
+        && (!('rewarded_enabled' in data) || data.rewarded_enabled is bool)
+        && (!('app_id' in data) || (data.app_id is string && data.app_id.size() <= 128))
+        && (!('banner_ad_unit_id' in data) || (data.banner_ad_unit_id is string && data.banner_ad_unit_id.size() <= 128))
+        && (!('rewarded_ad_unit_id' in data) || (data.rewarded_ad_unit_id is string && data.rewarded_ad_unit_id.size() <= 128))
+        && (!('child_directed_treatment' in data) || data.child_directed_treatment is bool)
+        && (!('under_age_of_consent' in data) || data.under_age_of_consent is bool)
+        && (!('strict_ssv_required' in data) || data.strict_ssv_required is bool);
+    }
+
+    function isValidCmsMeta(data) {
+      return data.keys().hasOnly([
+          'setting_id',
+          'initialized',
+          'seeded_at',
+          'last_sync_at',
+          'total_questions',
+          'cleared_all_at',
+          'updated_at'
+        ])
+        && data.initialized is bool
+        && (!('seeded_at' in data) || (data.seeded_at is string && data.seeded_at.size() <= 64))
+        && (!('last_sync_at' in data) || (data.last_sync_at is string && data.last_sync_at.size() <= 64))
+        && (!('cleared_all_at' in data) || (data.cleared_all_at is string && data.cleared_all_at.size() <= 64))
+        && (!('total_questions' in data) || (data.total_questions is int && data.total_questions >= 0 && data.total_questions <= 1000000));
+    }
+
+    function isValidSettingsDoc(data, settingId) {
+      return data.keys().hasAll(['setting_id', 'updated_at'])
+        && data.setting_id is string
+        && data.setting_id == settingId
+        && data.updated_at is string
+        && data.updated_at.size() >= 4
+        && data.updated_at.size() <= 64
+        && (
+          (settingId == 'app' && isValidAppSettings(data))
+          || (settingId == 'ads' && isValidAdSettings(data))
+          || (settingId == 'cms_meta' && isValidCmsMeta(data))
+        );
+    }
+
+    function isValidActivityLog(data, activityId) {
+      return data.keys().hasAll([
+          'activity_id',
+          'admin_id',
+          'admin_email',
+          'action',
+          'target_id',
+          'details',
+          'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'activity_id',
+          'admin_id',
+          'admin_email',
+          'action',
+          'target_id',
+          'details',
+          'timestamp'
+        ])
+        && isValidId(data.activity_id)
+        && data.activity_id == activityId
+        && data.admin_id is string
+        && data.admin_id.size() >= 1
+        && data.admin_id.size() <= 64
+        && data.admin_email is string
+        && data.admin_email.size() >= 1
+        && data.admin_email.size() <= 128
+        && data.action is string
+        && data.action.size() >= 1
+        && data.action.size() <= 80
+        && data.target_id is string
+        && data.target_id.size() >= 1
+        && data.target_id.size() <= 128
+        && data.details is string
+        && data.details.size() >= 1
+        && data.details.size() <= 500
+        && data.timestamp is string
+        && data.timestamp.size() >= 4
+        && data.timestamp.size() <= 64;
+    }
+
     function isValidConversation(data, userId, conversationId) {
       return data.keys().hasAll([
           'conversationId',
@@ -177,7 +503,146 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Private user-scoped Bible AI conversations
+    // Connection check document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Public 66 Bible books catalog + Admin CMS updates (gated by Admin Dashboard ON/OFF setting)
+    match /books/{bookId} {
+      allow get: if isValidBookId(bookId);
+      allow list: if resource.data.testament in ['OT', 'NT'];
+
+      allow create: if isAdminDashboardOn()
+        && isValidBookId(bookId)
+        && isValidBookDoc(incoming(), bookId);
+
+      allow update: if isAdminDashboardOn()
+        && isValidBookId(bookId)
+        && isValidBookDoc(incoming(), bookId)
+        && incoming().book_id == existing().book_id
+        && incoming().book_order == existing().book_order
+        && incoming().testament == existing().testament
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'is_free',
+          'illustration_id',
+          'content_version',
+          'updated_at',
+          'nepali_name',
+          'english_name'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Bible Quiz Questions (VIQ, DQ, HBQ) + Admin CMS CRUD
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if resource.data.category in ['VIQ', 'DQ', 'HBQ'];
+
+      allow create: if isAdminDashboardOn()
+        && isValidId(questionId)
+        && isValidQuizQuestion(incoming(), questionId);
+
+      allow update: if isAdminDashboardOn()
+        && isValidId(questionId)
+        && isValidQuizQuestion(incoming(), questionId)
+        && incoming().question_id == existing().question_id
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'book_id',
+          'category',
+          'question_number',
+          'chapter_ref',
+          'question_text',
+          'answer_text',
+          'publication_status',
+          'updated_at'
+        ]);
+
+      allow delete: if isAdminDashboardOn() && isValidId(questionId);
+    }
+
+    // Public Reader Question Requests + Admin Review Queue
+    match /question_requests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if resource.data.status in ['Pending', 'Approved', 'Rejected'];
+
+      allow create: if isValidId(requestId)
+        && isValidQuestionRequest(incoming(), requestId)
+        && incoming().status == 'Pending';
+
+      allow update: if isAdminDashboardOn()
+        && isValidId(requestId)
+        && isValidQuestionRequest(incoming(), requestId)
+        && incoming().request_id == existing().request_id
+        && incoming().created_at == existing().created_at
+        && incoming().user_id == existing().user_id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'admin_note',
+          'reviewed_at',
+          'reviewed_by',
+          'question_text',
+          'answer_text',
+          'category'
+        ]);
+
+      allow delete: if isAdminDashboardOn() && isValidId(requestId);
+    }
+
+    // Bible Illustrations
+    match /illustrations/{illustrationId} {
+      allow get: if isValidId(illustrationId);
+      allow list: if resource.data.is_builtin in [true, false];
+
+      allow create: if isAdminDashboardOn()
+        && isValidId(illustrationId)
+        && isValidIllustration(incoming(), illustrationId);
+
+      allow update: if isAdminDashboardOn()
+        && isValidId(illustrationId)
+        && isValidIllustration(incoming(), illustrationId)
+        && incoming().illustration_id == existing().illustration_id
+        && incoming().created_at == existing().created_at
+        && incoming().is_builtin == existing().is_builtin;
+
+      allow delete: if isAdminDashboardOn()
+        && isValidId(illustrationId)
+        && existing().is_builtin == false;
+    }
+
+    // Application, AdMob, and CMS Sync Settings
+    match /settings/{settingId} {
+      allow get: if settingId in ['app', 'ads', 'cms_meta'];
+      allow list: if false;
+
+      allow create: if isAdminDashboardOn()
+        && settingId in ['app', 'ads', 'cms_meta']
+        && isValidSettingsDoc(incoming(), settingId);
+
+      allow update: if isAdminDashboardOn()
+        && settingId in ['app', 'ads', 'cms_meta']
+        && isValidSettingsDoc(incoming(), settingId)
+        && incoming().setting_id == existing().setting_id;
+
+      allow delete: if false;
+    }
+
+    // Admin Activity Logs
+    match /activity_logs/{activityId} {
+      allow get: if isAdminDashboardOn() && isValidId(activityId);
+      allow list: if false;
+
+      allow create: if isAdminDashboardOn()
+        && isValidId(activityId)
+        && isValidActivityLog(incoming(), activityId);
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Legacy user-scoped paths preserved
     match /users/{userId}/conversations/{conversationId} {
       allow get: if isVerifiedOwner(userId) && isValidId(conversationId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -205,7 +670,6 @@ service cloud.firestore {
 
       allow delete: if isVerifiedOwner(userId) && isValidId(conversationId);
 
-      // Messages subcollection gated by parent conversation ownership
       match /messages/{messageId} {
         allow get: if isVerifiedOwner(userId)
           && isValidId(conversationId)
@@ -231,7 +695,6 @@ service cloud.firestore {
       }
     }
 
-    // Private user-scoped Bible book unlock records (earned via AdMob rewarded callback or free Genesis)
     match /users/{userId}/unlockedBooks/{bookId} {
       allow get: if isVerifiedOwner(userId) && isValidBookId(bookId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -245,7 +708,6 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Private user-scoped Bible book offline download records
     match /users/{userId}/downloadedBooks/{bookId} {
       allow get: if isVerifiedOwner(userId) && isValidBookId(bookId);
       allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;

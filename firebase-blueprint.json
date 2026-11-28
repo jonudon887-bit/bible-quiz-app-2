@@ -1,5 +1,348 @@
 {
   "entities": {
+    "BibleBookDoc": {
+      "title": "Bible Book Metadata",
+      "description": "Metadata and version counter for each of the 66 Protestant Bible books.",
+      "type": "object",
+      "properties": {
+        "book_id": {
+          "type": "string",
+          "description": "Canonical Bible book identifier (e.g., genesis, exodus, revelation).",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "book_order": {
+          "type": "integer",
+          "description": "Canonical book order from 1 to 66."
+        },
+        "nepali_name": {
+          "type": "string",
+          "description": "Nepali Unicode book title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "english_name": {
+          "type": "string",
+          "description": "English book title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "testament": {
+          "type": "string",
+          "description": "Old or New Testament.",
+          "enum": ["OT", "NT"]
+        },
+        "is_free": {
+          "type": "boolean",
+          "description": "Whether the book is free without rewarded ad unlock."
+        },
+        "illustration_id": {
+          "type": "string",
+          "description": "Illustration ID assigned to this book.",
+          "minLength": 2,
+          "maxLength": 128
+        },
+        "content_version": {
+          "type": "integer",
+          "description": "Monotonic content version for delta sync."
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "ISO timestamp of last update.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "book_id",
+        "book_order",
+        "nepali_name",
+        "english_name",
+        "testament",
+        "is_free",
+        "illustration_id",
+        "content_version",
+        "updated_at"
+      ]
+    },
+    "QuizQuestionDoc": {
+      "title": "Nepali Bible Quiz Question",
+      "description": "A Nepali Bible quiz question belonging strictly to VIQ, DQ, or HBQ.",
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "description": "Unique question identifier.",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "book_id": {
+          "type": "string",
+          "description": "Book ID or whole_bible for general HBQ.",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Strict question category.",
+          "enum": ["VIQ", "DQ", "HBQ"]
+        },
+        "question_number": {
+          "type": "integer",
+          "description": "Question display number within the book/category."
+        },
+        "chapter_ref": {
+          "type": "string",
+          "description": "Optional scripture chapter and verse reference.",
+          "maxLength": 200
+        },
+        "question_text": {
+          "type": "string",
+          "description": "Nepali Unicode question text.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "answer_text": {
+          "type": "string",
+          "description": "Nepali Unicode answer text.",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "publication_status": {
+          "type": "string",
+          "description": "Publication visibility status.",
+          "enum": ["Draft", "Published"]
+        },
+        "created_at": {
+          "type": "string",
+          "description": "ISO timestamp of creation.",
+          "maxLength": 64
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "ISO timestamp of last edit.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "question_id",
+        "book_id",
+        "category",
+        "question_number",
+        "question_text",
+        "answer_text",
+        "publication_status",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "QuestionRequestDoc": {
+      "title": "Public Question Request",
+      "description": "Reader-submitted question request awaiting administrator review.",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "user_email": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "user_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "book_id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["VIQ", "DQ", "HBQ"]
+        },
+        "chapter_ref": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "question_text": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "answer_text": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Approved", "Rejected"]
+        },
+        "admin_note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reviewed_at": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reviewed_by": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "created_at": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "request_id",
+        "user_id",
+        "user_email",
+        "user_name",
+        "book_id",
+        "category",
+        "question_text",
+        "answer_text",
+        "status",
+        "created_at"
+      ]
+    },
+    "BibleIllustrationDoc": {
+      "title": "Bible Illustration",
+      "description": "Built-in or admin-uploaded illustration asset for Bible books.",
+      "type": "object",
+      "properties": {
+        "illustration_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nepali_caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "category_tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "is_builtin": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "illustration_id",
+        "title",
+        "nepali_caption",
+        "url",
+        "category_tag",
+        "is_builtin",
+        "created_at"
+      ]
+    },
+    "SettingsDoc": {
+      "title": "Application & AdMob Configuration",
+      "description": "Global application settings (app), AdMob settings (ads), and CMS sync metadata (cms_meta).",
+      "type": "object",
+      "properties": {
+        "setting_id": {
+          "type": "string",
+          "enum": ["app", "ads", "cms_meta"]
+        },
+        "admin_dashboard_enabled": {
+          "type": "boolean"
+        },
+        "initialized": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": ["setting_id", "updated_at"]
+    },
+    "ActivityLogDoc": {
+      "title": "Admin Activity Log",
+      "description": "Audit log entry for CMS changes.",
+      "type": "object",
+      "properties": {
+        "activity_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "admin_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "admin_email": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "activity_id",
+        "admin_id",
+        "admin_email",
+        "action",
+        "target_id",
+        "details",
+        "timestamp"
+      ]
+    },
     "Conversation": {
       "title": "Bible AI Conversation",
       "description": "A private user-owned Bible study conversation thread stored in Cloud Firestore.",
@@ -7,47 +350,39 @@
       "properties": {
         "conversationId": {
           "type": "string",
-          "description": "Unique conversation document identifier.",
           "minLength": 3,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the conversation owner.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "title": {
           "type": "string",
-          "description": "Short conversation title derived from the user's first question.",
           "minLength": 1,
           "maxLength": 120
         },
         "bookId": {
           "type": "string",
-          "description": "Optional Bible book identifier context.",
           "maxLength": 64
         },
         "messageCount": {
-          "type": "integer",
-          "description": "Total number of messages in this conversation."
+          "type": "integer"
         },
         "lastMessagePreview": {
           "type": "string",
-          "description": "Short preview of the latest message.",
           "maxLength": 240
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the conversation was created."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the conversation was last updated."
+          "format": "date-time"
         }
       },
       "required": [
@@ -68,43 +403,36 @@
       "properties": {
         "messageId": {
           "type": "string",
-          "description": "Unique message identifier.",
           "minLength": 3,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the message owner.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "role": {
           "type": "string",
-          "description": "Sender role.",
           "enum": ["user", "assistant"]
         },
         "content": {
           "type": "string",
-          "description": "Message text content.",
           "minLength": 1,
           "maxLength": 16000
         },
         "provider": {
           "type": "string",
-          "description": "AI provider identifier used for assistant replies.",
           "maxLength": 32
         },
         "model": {
           "type": "string",
-          "description": "AI model name used for assistant replies.",
           "maxLength": 128
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the message was created."
+          "format": "date-time"
         }
       },
       "required": [
@@ -117,56 +445,47 @@
     },
     "UnlockedBookRecord": {
       "title": "Unlocked Bible Book Record",
-      "description": "Permanent record of a user's Bible book unlock via rewarded advertisement verification or free access.",
+      "description": "Permanent record of a user's Bible book unlock.",
       "type": "object",
       "properties": {
         "bookId": {
           "type": "string",
-          "description": "Canonical Bible book identifier (e.g., genesis, exodus, revelation).",
           "minLength": 2,
           "maxLength": 64,
           "pattern": "^[a-z0-9_]+$"
         },
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the user who unlocked the book.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "unlockMethod": {
           "type": "string",
-          "description": "How this book was unlocked.",
           "enum": ["free_default", "admob_rewarded", "admin_free"]
         },
         "rewardVerificationId": {
           "type": "string",
-          "description": "Non-identifying AdMob server challenge / SSV verification token ID.",
           "minLength": 4,
           "maxLength": 128
         },
         "adUnitId": {
           "type": "string",
-          "description": "AdMob rewarded ad unit identifier used for the unlock.",
           "maxLength": 64
         },
         "rewardItem": {
           "type": "string",
-          "description": "Reward item type reported by AdMob SDK.",
           "maxLength": 64
         },
         "rewardAmount": {
-          "type": "integer",
-          "description": "Reward amount granted by AdMob SDK."
+          "type": "integer"
         },
         "ssvVerified": {
-          "type": "boolean",
-          "description": "Whether Google AdMob Server-Side Verification signature confirmed this unlock."
+          "type": "boolean"
         },
         "unlockedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the book was unlocked."
+          "format": "date-time"
         }
       },
       "required": [
@@ -188,37 +507,31 @@
       "properties": {
         "bookId": {
           "type": "string",
-          "description": "Canonical Bible book identifier.",
           "minLength": 2,
           "maxLength": 64,
           "pattern": "^[a-z0-9_]+$"
         },
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the book owner.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "contentVersion": {
-          "type": "integer",
-          "description": "Downloaded book content version."
+          "type": "integer"
         },
         "fileChecksum": {
           "type": "string",
-          "description": "SHA-256 content checksum.",
           "minLength": 4,
           "maxLength": 128
         },
         "downloadedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the book was first downloaded."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of latest local download sync."
+          "format": "date-time"
         }
       },
       "required": [
@@ -232,28 +545,44 @@
     }
   },
   "firestore": {
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BibleBookDoc" },
+      "description": "Canonical 66 Bible books metadata and content versions synced across PC and Mobile."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestionDoc" },
+      "description": "All VIQ, DQ, and HBQ Bible quiz questions managed by the Admin Dashboard."
+    },
+    "/question_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/QuestionRequestDoc" },
+      "description": "Public reader question submissions reviewed and approved/rejected by admins."
+    },
+    "/illustrations/{illustrationId}": {
+      "schema": { "$ref": "#/entities/BibleIllustrationDoc" },
+      "description": "Built-in and custom Bible illustrations linked to books."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SettingsDoc" },
+      "description": "Global settings documents: app, ads, and cms_meta."
+    },
+    "/activity_logs/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLogDoc" },
+      "description": "Admin CMS activity logs."
+    },
     "/users/{userId}/conversations/{conversationId}": {
-      "schema": {
-        "$ref": "#/entities/Conversation"
-      },
+      "schema": { "$ref": "#/entities/Conversation" },
       "description": "Private Bible AI conversation threads scoped strictly to the authenticated user."
     },
     "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
-      "schema": {
-        "$ref": "#/entities/ChatMessage"
-      },
+      "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Individual messages inside a user's private Bible AI conversation."
     },
     "/users/{userId}/unlockedBooks/{bookId}": {
-      "schema": {
-        "$ref": "#/entities/UnlockedBookRecord"
-      },
-      "description": "Private user-scoped Bible book unlock records verified after rewarded ad completion."
+      "schema": { "$ref": "#/entities/UnlockedBookRecord" },
+      "description": "Private user-scoped Bible book unlock records."
     },
     "/users/{userId}/downloadedBooks/{bookId}": {
-      "schema": {
-        "$ref": "#/entities/DownloadedBookRecord"
-      },
+      "schema": { "$ref": "#/entities/DownloadedBookRecord" },
       "description": "Private user-scoped offline Bible book download status records."
     }
   }

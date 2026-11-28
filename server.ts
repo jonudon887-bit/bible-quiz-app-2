@@ -5,106 +5,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
-import nodemailer from 'nodemailer';
-
-interface EmailOtpDeliveryResult {
-  delivered: boolean;
-  provider?: 'resend' | 'gmail_smtp' | 'console_fallback';
-  error?: string;
-  demoOtpCode?: string;
-}
-
-function buildOtpEmailHtml(otpCode: string, heading = 'Your Nepali Bible Quiz Verification Code (OTP)'): string {
-  return `<div style="font-family:sans-serif,Arial;padding:28px;max-width:540px;margin:auto;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.05);">
-    <div style="text-align:center;margin-bottom:24px;border-bottom:2px solid #f1f5f9;padding-bottom:16px;">
-      <h2 style="color:#b45309;margin:0;font-size:24px;font-weight:800;">Nepali Bible Quiz App</h2>
-      <p style="color:#64748b;font-size:13px;margin:6px 0 0 0;font-weight:600;">नेपाली बाइबल क्विज सहायक - Secure Account Verification</p>
-    </div>
-    <p style="color:#334155;font-size:15px;line-height:1.6;margin:0 0 16px 0;">${heading}:</p>
-    <div style="font-size:36px;font-weight:bold;letter-spacing:10px;color:#1e293b;background:#f8fafc;padding:18px 20px;text-align:center;border-radius:10px;margin:20px 0;border:1px solid #cbd5e1;">${otpCode}</div>
-    <p style="color:#475569;font-size:13px;line-height:1.5;margin:16px 0;">This verification code will expire in <strong>5 minutes</strong>. If you did not request this verification code, please ignore this email.</p>
-    <div style="margin-top:24px;padding-top:16px;border-top:1px solid #f1f5f9;font-size:12px;color:#94a3b8;text-align:center;line-height:1.4;">
-      <strong>Security Warning:</strong> Never share your OTP with anyone. Nepali Bible Quiz administrators will never ask for your OTP or password.
-    </div>
-  </div>`;
-}
-
-async function sendRealEmailOtp(toEmail: string, otpCode: string): Promise<EmailOtpDeliveryResult> {
-  const settings = db.getState().app_settings;
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  const resendFrom = (process.env.RESEND_FROM_EMAIL || 'Nepali Bible Quiz <onboarding@resend.dev>').trim();
-  const host = (settings.smtp_host || process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = Number(settings.smtp_port || process.env.SMTP_PORT || 465);
-  const user = (settings.smtp_user || process.env.SMTP_USER || process.env.GMAIL_USER || process.env.ADMIN_EMAIL || 'jonudon887@gmail.com').trim();
-  const rawSmtpPass = (settings.smtp_pass || process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
-  const pass = host.includes('gmail.com') ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
-
-  const attemptErrors: string[] = [];
-
-  if (resendKey && resendKey !== 'MY_RESEND_API_KEY') {
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resendKey}`,
-        },
-        body: JSON.stringify({
-          from: resendFrom,
-          to: [toEmail],
-          subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
-          html: buildOtpEmailHtml(otpCode),
-        }),
-      });
-      if (response.ok) {
-        console.log(`[EMAIL] Real OTP successfully dispatched via Resend to ${toEmail}`);
-        return { delivered: true, provider: 'resend' };
-      }
-      const errBody = await response.text().catch(() => '');
-      attemptErrors.push(`Resend HTTP ${response.status}: ${errBody.slice(0, 160)}`);
-    } catch (err) {
-      attemptErrors.push(`Resend error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-
-  if (user && pass) {
-    const portsToTry = port === 465 ? [465, 587] : [port];
-    for (const tryPort of portsToTry) {
-      try {
-        const transporter = nodemailer.createTransport({
-          host,
-          port: tryPort,
-          secure: tryPort === 465,
-          auth: { user, pass },
-          connectionTimeout: 8000,
-          greetingTimeout: 8000,
-          socketTimeout: 10000,
-        });
-
-        await transporter.sendMail({
-          from: `"Nepali Bible Quiz" <${user}>`,
-          to: toEmail,
-          subject: 'Your Nepali Bible Quiz Verification Code (OTP)',
-          html: buildOtpEmailHtml(otpCode),
-        });
-        console.log(`[EMAIL] Real OTP successfully sent via SMTP (${host}:${tryPort}) to ${toEmail}`);
-        return { delivered: true, provider: 'gmail_smtp' };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        attemptErrors.push(`SMTP(${host}:${tryPort}): ${msg}`);
-      }
-    }
-  }
-
-  console.log('==================================================');
-  console.log(`[OTP CONSOLE FALLBACK] Verification Code for ${toEmail}: ${otpCode}`);
-  console.log('==================================================');
-  return {
-    delivered: true,
-    provider: 'console_fallback',
-    demoOtpCode: otpCode,
-  };
-}
 import {
   AiServiceError,
   FREE_GEMINI_MODELS,
@@ -121,14 +21,8 @@ import {
 import {
   db,
   DEFAULT_OPENROUTER_FREE_MODELS,
-  generateBase32Secret,
-  generateTotpCode,
-  hashPassword,
   UPLOADS_DIR,
   validateEnvironmentConfig,
-  verifyPassword,
-  verifyTotpCode,
-  type StoredUser,
 } from './server/db.ts';
 import {
   getBibleVersesStatus,
@@ -150,67 +44,21 @@ import type {
   PublicationStatus,
   QuestionCategory,
   QuizQuestion,
-  UserAccount,
 } from './src/types.ts';
 
 const PORT = 3000;
-const SESSION_COOKIE_NAME = 'nbq_session';
 
-if (!process.env.FREELLMAPI_API_KEY) {
-  process.env.FREELLMAPI_API_KEY = 'freellmapi-829a517f247459f8d5daf3679d2ff415e79dd2f5f6f428c8';
-}
 if (!process.env.AI_PRIMARY_PROVIDER) {
-  process.env.AI_PRIMARY_PROVIDER = 'freellmapi';
+  process.env.AI_PRIMARY_PROVIDER = 'gemini';
 }
 
-const rawSessionSecret = (process.env.SESSION_SECRET || '').trim();
-const SESSION_SECRET =
-  rawSessionSecret && rawSessionSecret !== 'MY_SESSION_SECRET' && rawSessionSecret.length >= 16
-    ? rawSessionSecret
-    : crypto.createHash('sha256').update(`nbq-local-secret-${process.cwd()}`).digest('hex');
+const rawSigningSecret = (process.env.REWARD_SIGNING_SECRET || '').trim();
+const REWARD_SIGNING_SECRET =
+  rawSigningSecret && rawSigningSecret.length >= 16
+    ? rawSigningSecret
+    : crypto.createHash('sha256').update(`nbq-reward-secret-${process.cwd()}`).digest('hex');
 
-interface SessionPayload {
-  uid: string;
-  role: 'user' | 'admin';
-  two_factor_verified: boolean;
-  exp: number;
-}
-
-interface AuthedRequest extends Request {
-  session?: SessionPayload;
-  currentUser?: StoredUser;
-}
-
-// In-memory login rate limiter (max 8 attempts per 10 minutes per IP+email)
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function checkRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
-  const now = Date.now();
-  const entry = loginAttempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    return { allowed: true, retryAfterSec: 0 };
-  }
-  if (entry.count >= 8) {
-    return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
-  }
-  return { allowed: true, retryAfterSec: 0 };
-}
-
-function recordFailedAttempt(key: string) {
-  const now = Date.now();
-  const entry = loginAttempts.get(key);
-  if (!entry || entry.resetAt <= now) {
-    loginAttempts.set(key, { count: 1, resetAt: now + 10 * 60 * 1000 });
-  } else {
-    entry.count += 1;
-  }
-}
-
-function clearRateLimit(key: string) {
-  loginAttempts.delete(key);
-}
-
-// Per-IP / user AI assistant request limiter (max 20 requests per 10 minutes)
+// Per-IP AI assistant request limiter (max 20 requests per 10 minutes)
 const aiRequests = new Map<string, { count: number; resetAt: number }>();
 
 function checkAiRateLimit(key: string): { allowed: boolean; retryAfterSec: number } {
@@ -227,159 +75,23 @@ function checkAiRateLimit(key: string): { allowed: boolean; retryAfterSec: numbe
   return { allowed: true, retryAfterSec: 0 };
 }
 
-function signSessionToken(payload: SessionPayload): string {
-  const data = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-  return `${data}.${sig}`;
-}
-
-function verifySessionToken(token: string | undefined): SessionPayload | null {
-  if (!token) return null;
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [data, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expectedSig);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf-8')) as SessionPayload;
-    if (Date.now() > parsed.exp) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function parseCookies(cookieHeader: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
-  }
-  return out;
-}
-
-function isHttpsRequest(req: Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  return req.secure || proto === 'https';
-}
-
-function setSessionCookie(req: Request, res: Response, payload: SessionPayload): string {
-  const token = signSessionToken(payload);
-  const secure = isHttpsRequest(req);
-  res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: secure ? 'none' : 'lax',
-    secure,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-    path: '/',
-  });
-  return token;
-}
-
-function clearSessionCookie(req: Request, res: Response) {
-  const secure = isHttpsRequest(req);
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    path: '/',
-    sameSite: secure ? 'none' : 'lax',
-    secure,
-  });
-}
-
-function sanitizeUser(u: StoredUser): UserAccount {
-  return {
-    user_id: u.user_id,
-    name: u.name,
-    email: u.email,
-    role: u.role,
-    account_status: u.account_status,
-    two_factor_enabled: u.two_factor_enabled,
-    created_at: u.created_at,
-    preferences: u.preferences,
-  };
-}
-
 function getClientIp(req: Request): string {
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.length > 0) return xff.split(',')[0].trim();
   return req.socket.remoteAddress || 'unknown';
 }
 
-function attachSession(req: AuthedRequest, _res: Response, next: NextFunction) {
-  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
-  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : undefined;
-  const cookies = parseCookies(req.headers.cookie);
-  const deviceToken = cookies['nbq_device_token'] || normalizeText(req.headers['x-device-token']);
-
-  const payload = verifySessionToken(bearerToken) || verifySessionToken(cookies[SESSION_COOKIE_NAME]);
-  if (payload) {
-    const user = db.getState().users.find((u) => u.user_id === payload.uid);
-    if (user && user.account_status === 'active') {
-      req.session = payload;
-      req.currentUser = user;
-    }
-  }
-
-  if (!req.currentUser && deviceToken) {
-    const state = db.getState();
-    const deviceRecord = state.admin_devices.find((d) => d.device_token === deviceToken);
-    if (deviceRecord) {
-      const lastActive = new Date(deviceRecord.last_active_at).getTime();
-      const ninetyDays = 90 * 24 * 60 * 60 * 1000;
-      if (Date.now() - lastActive <= ninetyDays) {
-        const adminUser = state.users.find((u) => u.email === 'jonudon887@gmail.com' && u.role === 'admin');
-        if (adminUser && adminUser.account_status === 'active') {
-          deviceRecord.last_active_at = new Date().toISOString();
-          db.save();
-          req.currentUser = adminUser;
-          req.session = {
-            uid: adminUser.user_id,
-            role: 'admin',
-            two_factor_verified: true,
-            exp: Date.now() + 12 * 60 * 60 * 1000,
-          };
-        }
-      }
-    }
-  }
-
-  next();
-}
-
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.currentUser || !req.session) {
-    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+function requireAdminDashboardEnabled(_req: Request, res: Response, next: NextFunction) {
+  if (!db.isAdminDashboardEnabled()) {
+    return res.status(403).json({
+      error: 'Admin Dashboard is currently turned OFF.',
+      code: 'ADMIN_DISABLED',
+    });
   }
   next();
 }
 
-function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (!req.currentUser || !req.session) {
-    return res.status(401).json({ error: 'Administrator authentication required.' });
-  }
-  if (req.currentUser.role !== 'admin') {
-    db.logSecurity(
-      'UNAUTHORIZED_ADMIN_ACCESS',
-      req.currentUser.email,
-      getClientIp(req),
-      'blocked',
-      `Non-admin user attempted to access ${req.originalUrl}`
-    );
-    return res.status(403).json({ error: 'Forbidden: Administrator privileges required.' });
-  }
-  if (req.currentUser.two_factor_enabled && !req.session.two_factor_verified) {
-    return res.status(403).json({ error: 'Two-Factor Authentication verification required.' });
-  }
-  next();
-}
-
-function getSubjectId(req: AuthedRequest): string {
-  if (req.currentUser) return req.currentUser.user_id;
+function getSubjectId(req: Request): string {
   const headerId = req.headers['x-installation-id'];
   if (typeof headerId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(headerId)) {
     return headerId;
@@ -439,636 +151,24 @@ async function startServer() {
     }
   }
   console.log(
-    `[ENV] Gemini configured=${envReport.geminiApiKeyConfigured}, model=${envReport.geminiModel}, sessionSecret=${envReport.sessionSecretConfigured ? 'custom' : 'derived'}, adminBootstrapEnv=${envReport.adminEnvConfigured}`
+    `[ENV] Gemini configured=${envReport.geminiApiKeyConfigured}, model=${envReport.geminiModel}, adminDashboardEnabled=${db.isAdminDashboardEnabled()}`
   );
 
   const app = express();
   app.use(express.json({ limit: '15mb' }));
-  app.use(attachSession);
 
   // Serve uploaded Bible illustrations statically
   app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
-  // Serve generated built-in images statically in both dev and production
+  // Serve built-in images statically in both dev and production
   app.use('/src/assets/images', express.static(path.resolve(process.cwd(), 'src/assets/images')));
 
-  // ==================== AUTH ROUTES ====================
-  app.get('/api/auth/me', (req: AuthedRequest, res: Response) => {
-    const state = db.getState();
-    const hasConfiguredAdmin = state.users.some((u) => u.role === 'admin');
-    if (!req.currentUser || !req.session) {
-      return res.json({
-        user: null,
-        hasConfiguredAdmin,
-        registrationEnabled: state.app_settings.registration_enabled,
-        twoFactorVerified: false,
-      });
-    }
-    return res.json({
-      user: sanitizeUser(req.currentUser),
-      hasConfiguredAdmin,
-      registrationEnabled: state.app_settings.registration_enabled,
-      twoFactorVerified: req.session.two_factor_verified,
-    });
-  });
-
-  app.post('/api/auth/register', async (req: AuthedRequest, res: Response) => {
-    const state = db.getState();
-    if (!state.app_settings.registration_enabled) {
-      return res.status(403).json({ error: 'Public registration is currently disabled by the administrator.' });
-    }
-    const name = normalizeText(req.body?.name);
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const password = String(req.body?.password ?? '');
-
-    if (!name || name.length < 2 || name.length > 80) {
-      return res.status(400).json({ error: 'Please provide a valid full name (2–80 characters).' });
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: 'Please enter a valid email address.' });
-    }
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
-    }
-    if (email === 'jonudon887@gmail.com') {
-      return res.status(403).json({ error: 'This email is reserved for the permanent administrator. Please use Admin Sign In.' });
-    }
-    if (state.users.some((u) => u.email === email && u.account_status === 'active')) {
-      return res.status(409).json({ error: 'An account with this email already exists.' });
-    }
-
-    let user = state.users.find((u) => u.email === email);
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    const otpExpires = Date.now() + 5 * 60 * 1000;
-
-    if (!user) {
-      user = {
-        user_id: `usr_${crypto.randomUUID().slice(0, 12)}`,
-        name,
-        email,
-        password_hash: hashPassword(password),
-        role: 'user',
-        account_status: 'active',
-        two_factor_enabled: false,
-        created_at: new Date().toISOString(),
-        preferences: {
-          reading_mode: 'indirect',
-          theme: 'light',
-          font_size: 18,
-          search_category_pref: 'ALL',
-        },
-      };
-      state.users.push(user);
-    } else {
-      user.name = name;
-      user.password_hash = hashPassword(password);
-      user.account_status = 'active';
-    }
-
-    const targetUser = user;
-    targetUser.otp_code = otpCode;
-    targetUser.otp_expires = otpExpires;
-    targetUser.otp_last_sent_at = Date.now();
-    db.save();
-    const delivery = await sendRealEmailOtp(email, otpCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || `Unable to send verification OTP email to ${email}.`,
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-
-    return res.json({
-      requiresOtp: true,
-      email,
-      resendCooldownSeconds: 60,
-      message: `Real 6-digit OTP verification code sent to ${email}. Check your inbox and spam folder.`,
-      demoOtpCode: delivery.demoOtpCode,
-    });
-  });
-
-  // OTP Authentication System for Users & Login Verification
-  app.post('/api/auth/otp/verify', (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const code = normalizeText(req.body?.otp);
-    const installId = normalizeText(req.headers['x-installation-id']);
-
-    const state = db.getState();
-    const user = state.users.find((u) => u.email === email);
-    if (!user || !user.otp_code || user.otp_code !== code || (user.otp_expires ?? 0) < Date.now()) {
-      return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
-    }
-
-    user.account_status = 'active';
-    delete user.otp_code;
-    delete user.otp_expires;
-
-    if (installId) {
-      for (const unlock of state.unlocks) {
-        if (unlock.subject_id === installId) {
-          unlock.subject_id = user.user_id;
-        }
-      }
-    }
-    db.save();
-
-    const sessionToken = setSessionCookie(req, res, {
-      uid: user.user_id,
-      role: user.role,
-      two_factor_verified: true,
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-    });
-
-    return res.json({
-      user: sanitizeUser(user),
-      sessionToken,
-    });
-  });
-
-  app.post('/api/auth/login', async (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const password = String(req.body?.password ?? '');
-    const ip = getClientIp(req);
-    const rateKey = `user:${ip}:${email}`;
-    const rate = checkRateLimit(rateKey);
-    if (!rate.allowed) {
-      db.logSecurity('LOGIN_RATE_LIMITED', email, ip, 'blocked', 'Too many failed user login attempts');
-      return res.status(429).json({
-        error: `Too many failed login attempts. Try again in ${rate.retryAfterSec} seconds.`,
-      });
-    }
-
-    const state = db.getState();
-    const user = state.users.find((u) => u.email === email);
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      recordFailedAttempt(rateKey);
-      db.logSecurity('USER_LOGIN_FAILED', email || 'unknown', ip, 'failed', 'Invalid credentials');
-      return res.status(401).json({ error: 'Invalid email address or password.' });
-    }
-    if (user.account_status === 'suspended') {
-      return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
-    }
-
-    clearRateLimit(rateKey);
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 5 * 60 * 1000;
-    user.otp_last_sent_at = Date.now();
-    db.save();
-    const delivery = await sendRealEmailOtp(user.email, otpCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || `Unable to send verification OTP email to ${user.email}.`,
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-
-    return res.json({
-      requiresOtp: true,
-      email: user.email,
-      resendCooldownSeconds: 60,
-      message: `Real 6-digit OTP verification code sent to ${user.email}. Check your inbox and spam folder.`,
-      demoOtpCode: delivery.demoOtpCode,
-    });
-  });
-
-  // Resend User Login/Registration OTP with mandatory 1-minute (60s) cooldown
-  app.post('/api/auth/otp/resend', async (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return res.status(400).json({ error: 'Valid email address is required.' });
-    }
-    if (email === 'jonudon887@gmail.com') {
-      return res.status(403).json({ error: 'Please use the Admin Sign-In portal to resend Admin OTP.' });
-    }
-
-    const state = db.getState();
-    const user = state.users.find((u) => u.email === email);
-    if (!user) {
-      return res.status(404).json({ error: 'No pending verification found for this email.' });
-    }
-    if (user.account_status === 'suspended') {
-      return res.status(403).json({ error: 'Your account has been suspended. Please contact support.' });
-    }
-
-    const elapsedMs = Date.now() - (user.otp_last_sent_at || 0);
-    if (elapsedMs < 60_000) {
-      const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
-      return res.status(429).json({
-        error: `Please wait ${retryAfterSeconds} seconds before requesting another OTP.`,
-        retryAfterSeconds,
-      });
-    }
-
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 5 * 60 * 1000;
-    user.otp_last_sent_at = Date.now();
-    db.save();
-
-    const delivery = await sendRealEmailOtp(user.email, otpCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || `Unable to resend OTP email to ${user.email}.`,
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-
-    return res.json({
-      ok: true,
-      email: user.email,
-      resendCooldownSeconds: 60,
-      message: `A new 6-digit OTP has been sent to ${user.email}.`,
-      demoOtpCode: delivery.demoOtpCode,
-    });
-  });
-
-  // Exclusive Admin Login with 2 permanent devices, 3-month inactivity, and mandatory OTP
-  app.post('/api/auth/admin/login', async (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const password = String(req.body?.password ?? '');
-    const ip = getClientIp(req);
-    const rateKey = `admin:${ip}:${email}`;
-
-    const rate = checkRateLimit(rateKey);
-    if (!rate.allowed) {
-      db.logSecurity('ADMIN_RATE_LIMITED', email, ip, 'blocked', 'Admin login rate limit exceeded');
-      return res.status(429).json({
-        error: `Too many administrator login attempts. Try again in ${rate.retryAfterSec} seconds.`,
-      });
-    }
-
-    // Exclusive admin credentials check
-    if (email !== 'jonudon887@gmail.com' || password !== 'Adminjonulovesusma#@1435') {
-      recordFailedAttempt(rateKey);
-      db.logSecurity('ADMIN_LOGIN_FAILED', email || 'unknown', ip, 'failed', 'Invalid admin credentials');
-      return res.status(401).json({ error: 'Invalid administrator credentials. Authorized email is jonudon887@gmail.com.' });
-    }
-
-    const state = db.getState();
-    let user = state.users.find((u) => u.email === 'jonudon887@gmail.com' && u.role === 'admin');
-    if (!user) {
-      user = {
-        user_id: 'usr_admin_jonu',
-        name: 'Jonu Administrator',
-        email: 'jonudon887@gmail.com',
-        password_hash: hashPassword('Adminjonulovesusma#@1435'),
-        role: 'admin',
-        account_status: 'active',
-        two_factor_enabled: false,
-        created_at: new Date().toISOString(),
-        preferences: { reading_mode: 'direct', theme: 'light', font_size: 18, search_category_pref: 'ALL' },
-      };
-      state.users.push(user);
-    }
-
-    // Strict Device Registration & Limit Check (Max 2 devices: 1 PC and 1 Mobile) with permanent backend storage
-    const cookies = parseCookies(req.headers.cookie);
-    const existingDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
-    const ua = req.headers['user-agent'] || '';
-    const deviceType: 'pc' | 'mobile' = /Mobi|Android|iPhone|iPad|iPod/i.test(ua) ? 'mobile' : 'pc';
-    const installId = normalizeText(req.headers['x-installation-id']) || getClientIp(req);
-    const uaHash = crypto.createHash('sha256').update(ua).digest('hex').slice(0, 16);
-
-    let deviceRecord = existingDeviceToken
-      ? state.admin_devices.find((d) => d.device_token === existingDeviceToken)
-      : state.admin_devices.find((d) => d.installation_id === installId);
-
-    if (!deviceRecord) {
-      const pcCount = state.admin_devices.filter((d) => d.device_type === 'pc').length;
-      const mobileCount = state.admin_devices.filter((d) => d.device_type === 'mobile').length;
-
-      if (deviceType === 'pc' && pcCount >= 1) {
-        return res.status(403).json({ error: 'PC admin slot already registered. Only one PC and one mobile device are permitted. Reinstalling from an unregistered device is not allowed.' });
-      }
-      if (deviceType === 'mobile' && mobileCount >= 1) {
-        return res.status(403).json({ error: 'Mobile admin slot already registered. Only one PC and one mobile device are permitted. Reinstalling from an unregistered device is not allowed.' });
-      }
-      if (state.admin_devices.length >= 2) {
-        return res.status(403).json({ error: 'Only two permanent admin devices (one PC and one mobile) are allowed. Maximum limit reached.' });
-      }
-
-      const newToken = `dev_${crypto.randomUUID().replace(/-/g, '')}`;
-      deviceRecord = {
-        installation_id: installId,
-        device_token: newToken,
-        device_type: deviceType,
-        user_agent_hash: uaHash,
-        registered_at: new Date().toISOString(),
-        last_active_at: new Date().toISOString(),
-      };
-      state.admin_devices.push(deviceRecord);
-    } else {
-      // 3-month (90 days) inactivity check
-      const lastActive = new Date(deviceRecord.last_active_at).getTime();
-      const ninetyDays = 90 * 24 * 60 * 60 * 1000;
-      if (Date.now() - lastActive > ninetyDays) {
-        // Inactive > 3 months. Requires reactivation via credential + OTP.
-      }
-    }
-
-    clearRateLimit(rateKey);
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 5 * 60 * 1000;
-    user.otp_last_sent_at = Date.now();
-    db.save();
-    const delivery = await sendRealEmailOtp(user.email, otpCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || 'Unable to deliver Admin OTP to jonudon887@gmail.com.',
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-
-    return res.json({
-      requiresOtp: true,
-      email: user.email,
-      deviceToken: deviceRecord.device_token,
-      resendCooldownSeconds: 60,
-      message: 'Real 6-digit OTP verification code sent to your administrator email.',
-      demoOtpCode: delivery.demoOtpCode,
-    });
-  });
-
-  // Resend Admin OTP after 1-minute (60s) cooldown
-  app.post('/api/auth/admin/resend-otp', async (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const cookies = parseCookies(req.headers.cookie);
-    const clientDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
-
-    if (email !== 'jonudon887@gmail.com') {
-      return res.status(400).json({ error: 'Invalid administrator email.' });
-    }
-
-    const state = db.getState();
-    const user = state.users.find((u) => u.email === email && u.role === 'admin');
-    const hasPendingOtp = Boolean(user && user.otp_last_sent_at && Date.now() - user.otp_last_sent_at < 15 * 60 * 1000);
-    const hasDeviceMatch = Boolean(
-      clientDeviceToken && state.admin_devices.some((d) => d.device_token === clientDeviceToken)
-    );
-    if (!user || (!hasPendingOtp && !hasDeviceMatch)) {
-      return res.status(401).json({ error: 'Please enter administrator email and password first.' });
-    }
-
-    const elapsedMs = Date.now() - (user.otp_last_sent_at || 0);
-    if (elapsedMs < 60_000) {
-      const retryAfterSeconds = Math.ceil((60_000 - elapsedMs) / 1000);
-      return res.status(429).json({
-        error: `Please wait ${retryAfterSeconds} seconds before resending Admin OTP.`,
-        retryAfterSeconds,
-      });
-    }
-
-    const otpCode = String(crypto.randomInt(100000, 999999));
-    user.otp_code = otpCode;
-    user.otp_expires = Date.now() + 5 * 60 * 1000;
-    user.otp_last_sent_at = Date.now();
-    db.save();
-
-    const delivery = await sendRealEmailOtp(user.email, otpCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || 'Unable to resend Admin OTP to jonudon887@gmail.com.',
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-
-    db.logSecurity('ADMIN_OTP_RESENT', user.email, getClientIp(req), 'success', 'Fresh Admin OTP dispatched to email');
-    return res.json({
-      ok: true,
-      email: user.email,
-      resendCooldownSeconds: 60,
-      message: 'A new 6-digit Admin OTP has been sent to your administrator email.',
-      demoOtpCode: delivery.demoOtpCode,
-    });
-  });
-
-  app.post('/api/auth/admin/verify-login-otp', (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const code = normalizeText(req.body?.otp);
-    const installId = normalizeText(req.headers['x-installation-id']) || getClientIp(req);
-    const cookies = parseCookies(req.headers.cookie);
-    const clientDeviceToken = cookies['nbq_device_token'] || normalizeText(req.body?.device_token);
-
-    if (email !== 'jonudon887@gmail.com') {
-      return res.status(400).json({ error: 'Invalid administrator email.' });
-    }
-
-    const state = db.getState();
-    const user = state.users.find((u) => u.email === email && u.role === 'admin');
-    if (!user || !user.otp_code || user.otp_code !== code || (user.otp_expires ?? 0) < Date.now()) {
-      return res.status(400).json({ error: 'Invalid or expired OTP verification code.' });
-    }
-
-    delete user.otp_code;
-    delete user.otp_expires;
-
-    let deviceRecord = clientDeviceToken
-      ? state.admin_devices.find((d) => d.device_token === clientDeviceToken)
-      : state.admin_devices.find((d) => d.installation_id === installId);
-
-    if (deviceRecord) {
-      deviceRecord.last_active_at = new Date().toISOString();
-      const secure = isHttpsRequest(req);
-      res.cookie('nbq_device_token', deviceRecord.device_token, {
-        httpOnly: true,
-        sameSite: secure ? 'none' : 'lax',
-        secure,
-        maxAge: 10 * 365 * 24 * 60 * 60 * 1000,
-        path: '/',
-      });
-    }
-    db.save();
-
-    db.logSecurity('ADMIN_LOGIN_SUCCESS', user.email, getClientIp(req), 'success', 'Administrator authenticated via OTP and permanent device token bound');
-    const sessionToken = setSessionCookie(req, res, {
-      uid: user.user_id,
-      role: 'admin',
-      two_factor_verified: true,
-      exp: Date.now() + 12 * 60 * 60 * 1000,
-    });
-
-    return res.json({
-      user: sanitizeUser(user),
-      sessionToken,
-    });
-  });
-
-  app.post('/api/auth/admin/setup-2fa', requireAuth, (req: AuthedRequest, res: Response) => {
-    const user = req.currentUser!;
-    if (user.role !== 'admin') {
-      return res.status(403).json({ error: 'Admin access required.' });
-    }
-    const secret = user.two_factor_secret || generateBase32Secret();
-    user.two_factor_secret = secret;
-    db.save();
-    return res.json({
-      totpSecret: secret,
-      otpauthUri: `otpauth://totp/NepaliBibleQuiz:${encodeURIComponent(user.email)}?secret=${secret}&issuer=NepaliBibleQuiz`,
-      currentCodeHint: generateTotpCode(secret),
-      twoFactorEnabled: user.two_factor_enabled,
-    });
-  });
-
-  app.post('/api/auth/admin/verify-2fa', requireAuth, (req: AuthedRequest, res: Response) => {
-    const user = req.currentUser!;
-    if (user.role !== 'admin') {
-      return res.status(403).json({ error: 'Admin access required.' });
-    }
-    const code = normalizeText(req.body?.code);
-    if (!user.two_factor_secret || !verifyTotpCode(user.two_factor_secret, code)) {
-      db.logSecurity('ADMIN_2FA_ENROLL_FAILED', user.email, getClientIp(req), 'failed', 'Invalid TOTP verification');
-      return res.status(400).json({ error: 'Verification code did not match. Please check the 6-digit code.' });
-    }
-    user.two_factor_enabled = true;
-    db.save();
-    db.logSecurity('ADMIN_2FA_ENABLED', user.email, getClientIp(req), 'success', '2FA TOTP enabled');
-    db.logActivity(user.user_id, user.email, 'ENABLE_2FA', user.user_id, 'Enabled 2FA on admin account');
-    const sessionToken = setSessionCookie(req, res, {
-      uid: user.user_id,
-      role: 'admin',
-      two_factor_verified: true,
-      exp: Date.now() + 12 * 60 * 60 * 1000,
-    });
-    return res.json({ user: sanitizeUser(user), twoFactorEnabled: true, sessionToken });
-  });
-
-  app.post('/api/admin/smtp-test', requireAdmin, async (req: AuthedRequest, res: Response) => {
-    const { smtp_host, smtp_port, smtp_user, smtp_pass } = req.body || {};
-    const host = String(smtp_host || 'smtp.gmail.com').trim();
-    const port = Number(smtp_port || 465);
-    const user = String(smtp_user || req.currentUser!.email).trim();
-    const rawPass = String(smtp_pass || '').trim();
-    const pass = host.includes('gmail.com') ? rawPass.replace(/\s+/g, '') : rawPass;
-
-    if (!user || !pass) {
-      return res.status(400).json({ error: 'SMTP Username/Email and App Password are required.' });
-    }
-
-    try {
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass },
-        connectionTimeout: 8000,
-        greetingTimeout: 8000,
-        socketTimeout: 10000,
-      });
-
-      await transporter.sendMail({
-        from: `"Nepali Bible Quiz" <${user}>`,
-        to: user,
-        subject: 'Nepali Bible Quiz - SMTP Test Successful',
-        html: buildOtpEmailHtml('123456', 'SMTP Connection Test Successful! Your real email delivery is fully operational.'),
-      });
-
-      return res.json({ ok: true, message: `SMTP connection test successful! Test email sent to ${user}.` });
-    } catch (err) {
-      return res.status(400).json({ error: `SMTP test failed: ${err instanceof Error ? err.message : String(err)}` });
-    }
-  });
-
-  app.post('/api/auth/logout', (req: AuthedRequest, res: Response) => {
-    if (req.currentUser) {
-      db.logSecurity('LOGOUT', req.currentUser.email, getClientIp(req), 'success', 'Session ended');
-    }
-    clearSessionCookie(req, res);
-    return res.json({ ok: true });
-  });
-
-  app.post('/api/auth/forgot-password', async (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const user = db.getState().users.find((u) => u.email === email);
-    if (!user) {
-      return res.json({
-        ok: true,
-        message: 'If an account matches that email, a password reset code has been generated.',
-      });
-    }
-    const resetCode = String(crypto.randomInt(100000, 999999));
-    user.reset_token = resetCode;
-    user.reset_token_expires = Date.now() + 15 * 60 * 1000;
-    db.save();
-    const delivery = await sendRealEmailOtp(email, resetCode);
-    if (!delivery.delivered) {
-      return res.status(502).json({
-        error: delivery.error || 'Unable to send password reset code email.',
-        code: 'EMAIL_DELIVERY_FAILED',
-      });
-    }
-    db.logSecurity('PASSWORD_RESET_REQUESTED', email, getClientIp(req), 'success', 'Reset token generated');
-    return res.json({
-      ok: true,
-      message: 'Real password reset code sent to your email (valid for 15 minutes).',
-    });
-  });
-
-  app.post('/api/auth/reset-password', (req: AuthedRequest, res: Response) => {
-    const email = normalizeText(req.body?.email).toLowerCase();
-    const code = normalizeText(req.body?.code);
-    const newPassword = String(req.body?.newPassword ?? '');
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-    }
-    const user = db.getState().users.find((u) => u.email === email);
-    if (!user || !user.reset_token || user.reset_token !== code || (user.reset_token_expires ?? 0) < Date.now()) {
-      return res.status(400).json({ error: 'Invalid or expired password reset code.' });
-    }
-    user.password_hash = hashPassword(newPassword);
-    delete user.reset_token;
-    delete user.reset_token_expires;
-    db.save();
-    db.logSecurity('PASSWORD_RESET_COMPLETED', email, getClientIp(req), 'success', 'Password updated via reset code');
-    return res.json({ ok: true, message: 'Password updated successfully. You may now sign in.' });
-  });
-
-  app.put('/api/auth/preferences', requireAuth, (req: AuthedRequest, res: Response) => {
-    const user = req.currentUser!;
-    const prefs = req.body || {};
-    if (prefs.reading_mode === 'direct' || prefs.reading_mode === 'indirect') {
-      user.preferences.reading_mode = prefs.reading_mode;
-    }
-    if (prefs.theme === 'light' || prefs.theme === 'dark') {
-      user.preferences.theme = prefs.theme;
-    }
-    if (typeof prefs.font_size === 'number' && prefs.font_size >= 14 && prefs.font_size <= 30) {
-      user.preferences.font_size = prefs.font_size;
-    }
-    if (
-      prefs.search_category_pref === 'ALL' ||
-      prefs.search_category_pref === 'VIQ' ||
-      prefs.search_category_pref === 'DQ' ||
-      prefs.search_category_pref === 'HBQ'
-    ) {
-      user.preferences.search_category_pref = prefs.search_category_pref;
-    }
-    db.save();
-    return res.json({ preferences: user.preferences });
-  });
-
-  app.delete('/api/auth/account', requireAuth, (req: AuthedRequest, res: Response) => {
-    const user = req.currentUser!;
-    if (user.role === 'admin') {
-      const otherAdmins = db.getState().users.filter((u) => u.role === 'admin' && u.user_id !== user.user_id);
-      if (otherAdmins.length === 0) {
-        return res.status(400).json({ error: 'Cannot delete the only remaining administrator account.' });
-      }
-    }
-    const state = db.getState();
-    state.users = state.users.filter((u) => u.user_id !== user.user_id);
-    state.bookmarks = state.bookmarks.filter((b) => b.user_id !== user.user_id);
-    state.history = state.history.filter((h) => h.user_id !== user.user_id);
-    state.unlocks = state.unlocks.filter((u) => u.subject_id !== user.user_id);
-    db.logSecurity('ACCOUNT_DELETED', user.email, getClientIp(req), 'success', 'User deleted their account');
-    clearSessionCookie(req, res);
-    return res.json({ ok: true });
-  });
-
   // ==================== PUBLIC & READER ROUTES ====================
-  app.get('/api/bootstrap', (req: AuthedRequest, res: Response) => {
+  app.get('/api/bootstrap', (req: Request, res: Response) => {
     const state = db.getState();
     const subjectId = getSubjectId(req);
+    const unlockedSet = new Set(
+      state.unlocks.filter((u) => u.subject_id === subjectId).map((u) => u.book_id)
+    );
 
     const booksWithStats = state.books
       .slice()
@@ -1083,33 +183,33 @@ async function startServer() {
           total_published_count: meta.viq.length + meta.dq.length + meta.hbq.length,
           file_checksum: meta.checksum,
           file_size: meta.byteSize,
-          unlocked: isBookUnlockedForSubject(book.book_id, subjectId),
+          unlocked: book.is_free || unlockedSet.has(book.book_id),
         };
       });
 
-    const hbqTotalPublished = state.questions.filter(
-      (q) => q.category === 'HBQ' && q.publication_status === 'Published'
-    ).length;
+    let hbqTotalPublished = 0;
+    for (const q of state.questions) {
+      if (q.category === 'HBQ' && q.publication_status === 'Published') {
+        hbqTotalPublished += 1;
+      }
+    }
 
-    const userBookmarks = req.currentUser
-      ? state.bookmarks.filter((b) => b.user_id === req.currentUser!.user_id)
-      : [];
-    const userHistory = req.currentUser
-      ? state.history.filter((h) => h.user_id === req.currentUser!.user_id)
-      : [];
+    const userBookmarks = state.bookmarks.filter((b) => b.user_id === subjectId);
+    const userHistory = state.history.filter((h) => h.user_id === subjectId);
 
+    const resolvedAd = resolveServerAdConfig(state.ad_settings);
     const effectiveAdSettings: typeof state.ad_settings = {
       ...state.ad_settings,
-      ads_enabled: resolveServerAdConfig(state.ad_settings).adsEnabled,
-      test_mode: resolveServerAdConfig(state.ad_settings).testMode,
-      banner_enabled: resolveServerAdConfig(state.ad_settings).bannerEnabled,
-      rewarded_enabled: resolveServerAdConfig(state.ad_settings).rewardedEnabled,
-      app_id: resolveServerAdConfig(state.ad_settings).appId,
-      banner_ad_unit_id: resolveServerAdConfig(state.ad_settings).bannerAdUnitId,
-      rewarded_ad_unit_id: resolveServerAdConfig(state.ad_settings).rewardedAdUnitId,
-      child_directed_treatment: resolveServerAdConfig(state.ad_settings).childDirectedTreatment,
-      under_age_of_consent: resolveServerAdConfig(state.ad_settings).underAgeOfConsent,
-      strict_ssv_required: resolveServerAdConfig(state.ad_settings).strictSsvRequired,
+      ads_enabled: resolvedAd.adsEnabled,
+      test_mode: resolvedAd.testMode,
+      banner_enabled: resolvedAd.bannerEnabled,
+      rewarded_enabled: resolvedAd.rewardedEnabled,
+      app_id: resolvedAd.appId,
+      banner_ad_unit_id: resolvedAd.bannerAdUnitId,
+      rewarded_ad_unit_id: resolvedAd.rewardedAdUnitId,
+      child_directed_treatment: resolvedAd.childDirectedTreatment,
+      under_age_of_consent: resolvedAd.underAgeOfConsent,
+      strict_ssv_required: resolvedAd.strictSsvRequired,
     };
 
     return res.json({
@@ -1117,13 +217,16 @@ async function startServer() {
       hbqTotalPublished,
       illustrations: state.illustrations,
       adSettings: effectiveAdSettings,
-      appSettings: state.app_settings,
+      appSettings: {
+        ...state.app_settings,
+        admin_dashboard_enabled: db.isAdminDashboardEnabled(),
+      },
       bookmarks: userBookmarks,
       history: userHistory,
     });
   });
 
-  app.get('/api/books/:bookId/questions', (req: AuthedRequest, res: Response) => {
+  app.get('/api/books/:bookId/questions', (req: Request, res: Response) => {
     const { bookId } = req.params;
     const state = db.getState();
     const book = state.books.find((b) => b.book_id === bookId);
@@ -1159,7 +262,7 @@ async function startServer() {
   });
 
   // Public Whole Bible Questions (HBQ) reader endpoint
-  app.get('/api/questions/hbq', (req: AuthedRequest, res: Response) => {
+  app.get('/api/questions/hbq', (req: Request, res: Response) => {
     const bookIdParam = normalizeText(req.query.bookId);
     const state = db.getState();
     const bookOrderMap = new Map(state.books.map((b) => [b.book_id, b.book_order]));
@@ -1179,7 +282,7 @@ async function startServer() {
   });
 
   // Step 1: Create single-use server-signed reward challenge bound to selected book + subject
-  app.post('/api/ads/reward-session', (req: AuthedRequest, res: Response) => {
+  app.post('/api/ads/reward-session', (req: Request, res: Response) => {
     const bookId = normalizeText(req.body?.book_id);
     const state = db.getState();
     const book = state.books.find((b) => b.book_id === bookId);
@@ -1213,7 +316,7 @@ async function startServer() {
       bookId,
       subjectId,
       adUnitId: adConfig.rewardedAdUnitId,
-      hmacSecret: SESSION_SECRET,
+      hmacSecret: REWARD_SIGNING_SECRET,
     });
     state.pending_reward_sessions.push(challenge);
     if (state.pending_reward_sessions.length > 1000) {
@@ -1247,7 +350,6 @@ async function startServer() {
     const signature = normalizeText(req.query.signature);
     const customData = normalizeText(req.query.custom_data);
     const transactionId = normalizeText(req.query.transaction_id);
-    const adUnit = normalizeText(req.query.ad_unit);
 
     if (!rawQuery || !Number.isFinite(keyId) || !signature || !transactionId) {
       return res.status(400).json({ error: 'Invalid AdMob SSV callback parameters.' });
@@ -1264,17 +366,10 @@ async function startServer() {
       signature,
     });
     if (!ssvCheck.verified) {
-      db.logSecurity(
-        'ADMOB_SSV_FAILED',
-        'admob_ssv',
-        getClientIp(req),
-        'blocked',
-        ssvCheck.reason || 'Invalid SSV signature'
-      );
       return res.status(403).json({ error: ssvCheck.reason || 'Invalid SSV signature.' });
     }
 
-    const parsedChallenge = verifyChallengeCustomData(customData, SESSION_SECRET);
+    const parsedChallenge = verifyChallengeCustomData(customData, REWARD_SIGNING_SECRET);
     if (!parsedChallenge) {
       return res.status(400).json({ error: 'Invalid or tampered custom_data payload.' });
     }
@@ -1295,7 +390,6 @@ async function startServer() {
       state.verified_ssv_transactions = state.verified_ssv_transactions.slice(-1000);
     }
 
-    // Grant unlock permanently for the verified book + subject from SSV callback
     const book = state.books.find((b) => b.book_id === parsedChallenge.bookId);
     if (book && !book.is_free) {
       const existingUnlock = state.unlocks.find(
@@ -1314,18 +408,11 @@ async function startServer() {
 
     recordAdTelemetry('ssv_verified');
     db.save();
-    db.logSecurity(
-      'ADMOB_SSV_VERIFIED',
-      parsedChallenge.subjectId,
-      getClientIp(req),
-      'success',
-      `SSV verified book=${parsedChallenge.bookId}, ad_unit=${adUnit || 'unknown'}, tx=${transactionId}`
-    );
     return res.status(200).json({ ok: true, ssv_verified: true });
   });
 
   // Step 3: Client calls after official AdMob OnUserEarnedReward / Rewarded event fires
-  app.post('/api/ads/reward-verify', (req: AuthedRequest, res: Response) => {
+  app.post('/api/ads/reward-verify', (req: Request, res: Response) => {
     const bookId = normalizeText(req.body?.book_id);
     const challengeId = normalizeText(req.body?.challenge_id);
     const rewardToken = normalizeText(req.body?.reward_token || challengeId);
@@ -1345,13 +432,6 @@ async function startServer() {
 
     if (adConfig.adsEnabled && adConfig.rewardedEnabled) {
       if (challengeId && state.used_reward_tokens.includes(rewardToken)) {
-        db.logSecurity(
-          'DUPLICATE_REWARD_TOKEN',
-          req.currentUser?.email || subjectId,
-          getClientIp(req),
-          'blocked',
-          `Replay attempt for ${bookId}`
-        );
         return res.status(409).json({
           error: 'This advertisement reward token has already been redeemed.',
         });
@@ -1379,13 +459,6 @@ async function startServer() {
       }
 
       if (!rewardEarned) {
-        db.logSecurity(
-          'REWARD_WITHOUT_COMPLETION',
-          req.currentUser?.email || subjectId,
-          getClientIp(req),
-          'blocked',
-          `Rejected reward unlock without earned callback for ${bookId}`
-        );
         return res.status(400).json({
           error: 'Please watch the full rewarded advertisement to unlock this book.',
         });
@@ -1409,13 +482,6 @@ async function startServer() {
         });
       }
       if (session.book_id !== bookId || session.subject_id !== subjectId) {
-        db.logSecurity(
-          'REWARD_CHALLENGE_MISMATCH',
-          req.currentUser?.email || subjectId,
-          getClientIp(req),
-          'blocked',
-          `Subject/book mismatch on challenge ${challengeId}`
-        );
         return res.status(403).json({
           error: 'Reward verification mismatch for the selected book.',
         });
@@ -1490,11 +556,16 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
-  // Delta Synchronization Check
-  app.post('/api/sync/check', (req: AuthedRequest, res: Response) => {
+  // Delta Synchronization Check (checks both version AND checksum so deletions/edits always propagate)
+  app.post('/api/sync/check', (req: Request, res: Response) => {
     const clientVersions = (req.body?.versions || {}) as Record<string, number>;
+    const clientChecksums = (req.body?.checksums || {}) as Record<string, string>;
     const subjectId = getSubjectId(req);
     const state = db.getState();
+    const bookMap = new Map(state.books.map((b) => [b.book_id, b]));
+    const unlockedSet = new Set(
+      state.unlocks.filter((u) => u.subject_id === subjectId).map((u) => u.book_id)
+    );
 
     const updatedBooks: Array<{
       book_id: string;
@@ -1506,11 +577,14 @@ async function startServer() {
     }> = [];
 
     for (const [bookId, localVersion] of Object.entries(clientVersions)) {
-      const book = state.books.find((b) => b.book_id === bookId);
+      const book = bookMap.get(bookId);
       if (!book) continue;
-      if (!isBookUnlockedForSubject(bookId, subjectId)) continue;
-      if (book.content_version > Number(localVersion || 0)) {
-        const meta = db.computeBookBundleMeta(bookId);
+      if (!book.is_free && !unlockedSet.has(bookId)) continue;
+      const meta = db.computeBookBundleMeta(bookId);
+      const localChecksum = typeof clientChecksums[bookId] === 'string' ? clientChecksums[bookId] : '';
+      const versionChanged = book.content_version > Number(localVersion || 0);
+      const checksumChanged = Boolean(localChecksum) && localChecksum !== meta.checksum;
+      if (versionChanged || checksumChanged) {
         updatedBooks.push({
           book_id: bookId,
           content_version: book.content_version,
@@ -1529,12 +603,98 @@ async function startServer() {
     });
   });
 
-  // Search with STRICT VIQ & DQ separation
-  app.get('/api/search', (req: AuthedRequest, res: Response) => {
+  // Authoritative Firestore -> Express Backend State Hydration
+  app.post('/api/sync/firestore-hydrate', (req: Request, res: Response) => {
+    const payload = req.body || {};
+    const state = db.getState();
+    let changed = false;
+
+    if (Array.isArray(payload.books) && payload.books.length === 66) {
+      const incomingBookMap = new Map<string, (typeof state.books)[number]>();
+      for (const b of payload.books) {
+        if (b && typeof b.book_id === 'string') {
+          incomingBookMap.set(b.book_id, b);
+        }
+      }
+      state.books = state.books.map((existing) => {
+        const inc = incomingBookMap.get(existing.book_id);
+        if (!inc) return existing;
+        return {
+          ...existing,
+          is_free: existing.book_id === 'genesis' ? true : Boolean(inc.is_free),
+          illustration_id: typeof inc.illustration_id === 'string' ? inc.illustration_id : existing.illustration_id,
+          content_version: Math.max(
+            Number(existing.content_version) || 1,
+            Number(inc.content_version) || 1
+          ),
+          updated_at: typeof inc.updated_at === 'string' ? inc.updated_at : existing.updated_at,
+        };
+      });
+      changed = true;
+    }
+
+    if (Array.isArray(payload.questions)) {
+      state.questions = payload.questions.filter(
+        (q: unknown): q is QuizQuestion =>
+          Boolean(q) &&
+          typeof (q as QuizQuestion).question_id === 'string' &&
+          typeof (q as QuizQuestion).book_id === 'string' &&
+          typeof (q as QuizQuestion).question_text === 'string'
+      );
+      changed = true;
+    }
+
+    if (Array.isArray(payload.illustrations) && payload.illustrations.length > 0) {
+      state.illustrations = payload.illustrations;
+      changed = true;
+    }
+
+    if (Array.isArray(payload.requests)) {
+      state.requests = payload.requests;
+      changed = true;
+    }
+
+    if (payload.app_settings && typeof payload.app_settings === 'object') {
+      const envRaw = (process.env.ADMIN_DASHBOARD_ENABLED || '').trim().toLowerCase();
+      const hasEnvOverride = envRaw === 'true' || envRaw === '1' || envRaw === 'on' || envRaw === 'false' || envRaw === '0' || envRaw === 'off';
+      state.app_settings = {
+        ...state.app_settings,
+        ...payload.app_settings,
+        admin_dashboard_enabled: hasEnvOverride
+          ? state.app_settings.admin_dashboard_enabled
+          : typeof payload.app_settings.admin_dashboard_enabled === 'boolean'
+          ? payload.app_settings.admin_dashboard_enabled
+          : state.app_settings.admin_dashboard_enabled,
+      };
+      changed = true;
+    }
+
+    if (payload.ad_settings && typeof payload.ad_settings === 'object') {
+      state.ad_settings = {
+        ...state.ad_settings,
+        ...payload.ad_settings,
+      };
+      changed = true;
+    }
+
+    if (changed) {
+      db.save();
+    }
+
+    return res.json({
+      ok: true,
+      questions_count: state.questions.length,
+      books_count: state.books.length,
+    });
+  });
+
+  // Search with STRICT VIQ, DQ & HBQ separation (O(1) book lookup via Map)
+  app.get('/api/search', (req: Request, res: Response) => {
     const query = normalizeText(req.query.q).toLowerCase();
     const categoryParam = normalizeText(req.query.category).toUpperCase();
     const bookIdParam = normalizeText(req.query.bookId);
     const state = db.getState();
+    const bookMap = new Map(state.books.map((b) => [b.book_id, b]));
 
     const matchingBooks = state.books
       .filter((b) => {
@@ -1547,31 +707,42 @@ async function startServer() {
       })
       .sort((a, b) => a.book_order - b.book_order);
 
-    const publishedQuestions = state.questions.filter((q) => {
-      if (q.publication_status !== 'Published') return false;
-      if (bookIdParam && q.book_id !== bookIdParam) return false;
-      if (categoryParam === 'VIQ' && q.category !== 'VIQ') return false;
-      if (categoryParam === 'DQ' && q.category !== 'DQ') return false;
-      if (categoryParam === 'HBQ' && q.category !== 'HBQ') return false;
-      if (!query) return true;
-      const book = state.books.find((b) => b.book_id === q.book_id);
-      const bookMatch =
-        (q.book_id === 'whole_bible' && ('whole bible'.includes(query) || 'सम्पूर्ण बाइबल'.includes(query))) ||
-        (book &&
-          (book.nepali_name.toLowerCase().includes(query) ||
-            book.english_name.toLowerCase().includes(query)));
-      return (
-        q.question_text.toLowerCase().includes(query) ||
-        q.answer_text.toLowerCase().includes(query) ||
-        (q.chapter_ref || '').toLowerCase().includes(query) ||
-        Boolean(bookMatch)
-      );
-    });
+    const viq_results: QuizQuestion[] = [];
+    const dq_results: QuizQuestion[] = [];
+    const hbq_results: QuizQuestion[] = [];
 
-    // Separate results strictly into viq_results, dq_results, and hbq_results
-    const viq_results = publishedQuestions.filter((q) => q.category === 'VIQ').slice(0, 60);
-    const dq_results = publishedQuestions.filter((q) => q.category === 'DQ').slice(0, 60);
-    const hbq_results = publishedQuestions.filter((q) => q.category === 'HBQ').slice(0, 60);
+    for (const q of state.questions) {
+      if (q.publication_status !== 'Published') continue;
+      if (bookIdParam && q.book_id !== bookIdParam) continue;
+      if (categoryParam === 'VIQ' && q.category !== 'VIQ') continue;
+      if (categoryParam === 'DQ' && q.category !== 'DQ') continue;
+      if (categoryParam === 'HBQ' && q.category !== 'HBQ') continue;
+
+      if (query) {
+        const book = bookMap.get(q.book_id);
+        const bookMatch =
+          (q.book_id === 'whole_bible' && ('whole bible'.includes(query) || 'सम्पूर्ण बाइबल'.includes(query))) ||
+          (book &&
+            (book.nepali_name.toLowerCase().includes(query) ||
+              book.english_name.toLowerCase().includes(query)));
+        if (
+          !q.question_text.toLowerCase().includes(query) &&
+          !q.answer_text.toLowerCase().includes(query) &&
+          !(q.chapter_ref || '').toLowerCase().includes(query) &&
+          !bookMatch
+        ) {
+          continue;
+        }
+      }
+
+      if (q.category === 'VIQ' && viq_results.length < 60) viq_results.push(q);
+      else if (q.category === 'DQ' && dq_results.length < 60) dq_results.push(q);
+      else if (q.category === 'HBQ' && hbq_results.length < 60) hbq_results.push(q);
+
+      if (viq_results.length >= 60 && dq_results.length >= 60 && hbq_results.length >= 60) {
+        break;
+      }
+    }
 
     return res.json({
       query,
@@ -1582,17 +753,19 @@ async function startServer() {
     });
   });
 
-  // ==================== SIGNED-IN USER INTERACTIONS ====================
-  app.get('/api/requests/mine', requireAuth, (req: AuthedRequest, res: Response) => {
+  // ==================== PUBLIC READER INTERACTIONS (NO AUTH REQUIRED) ====================
+  app.get('/api/requests/mine', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
     const mine = db
       .getState()
-      .requests.filter((r) => r.user_id === req.currentUser!.user_id)
+      .requests.filter((r) => r.user_id === subjectId)
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     return res.json({ requests: mine });
   });
 
-  // Only signed-in users can submit question requests (VIQ, DQ, or HBQ strictly separated)
-  app.post('/api/requests', requireAuth, (req: AuthedRequest, res: Response) => {
+  app.post('/api/requests', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
+    const senderName = normalizeText(req.body?.user_name).slice(0, 60) || 'Bible Reader';
     const bookIdRaw = normalizeText(req.body?.book_id);
     const category = validateCategory(req.body?.category);
     const chapterRef = normalizeText(req.body?.chapter_ref);
@@ -1613,7 +786,6 @@ async function startServer() {
       return res.status(400).json({ error: 'Please select a valid Bible book.' });
     }
 
-    // Requirement: VIQ and DQ require mandatory Scripture Reference; HBQ is optional
     if ((category === 'VIQ' || category === 'DQ') && !chapterRef) {
       return res.status(400).json({
         error: `Scripture Reference (e.g., उत्पत्ति १:१) is mandatory for ${category} question requests.`,
@@ -1629,9 +801,9 @@ async function startServer() {
 
     const requestItem = {
       request_id: `req_${crypto.randomUUID().slice(0, 10)}`,
-      user_id: req.currentUser!.user_id,
-      user_email: req.currentUser!.email,
-      user_name: req.currentUser!.name,
+      user_id: subjectId,
+      user_email: 'public-reader',
+      user_name: senderName,
       book_id: bookId,
       category,
       chapter_ref: chapterRef || undefined,
@@ -1649,20 +821,21 @@ async function startServer() {
     });
   });
 
-  app.post('/api/bookmarks', requireAuth, (req: AuthedRequest, res: Response) => {
+  app.post('/api/bookmarks', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
     const questionId = normalizeText(req.body?.question_id);
     const state = db.getState();
     const question = state.questions.find((q) => q.question_id === questionId);
     if (!question) return res.status(404).json({ error: 'Question not found.' });
 
     const existing = state.bookmarks.find(
-      (b) => b.user_id === req.currentUser!.user_id && b.question_id === questionId
+      (b) => b.user_id === subjectId && b.question_id === questionId
     );
     if (existing) return res.json({ bookmark: existing });
 
     const item = {
       bookmark_id: `bm_${crypto.randomUUID().slice(0, 10)}`,
-      user_id: req.currentUser!.user_id,
+      user_id: subjectId,
       question_id: question.question_id,
       book_id: question.book_id,
       category: question.category,
@@ -1676,17 +849,19 @@ async function startServer() {
     return res.status(201).json({ bookmark: item });
   });
 
-  app.delete('/api/bookmarks/:questionId', requireAuth, (req: AuthedRequest, res: Response) => {
+  app.delete('/api/bookmarks/:questionId', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
     const { questionId } = req.params;
     const state = db.getState();
     state.bookmarks = state.bookmarks.filter(
-      (b) => !(b.user_id === req.currentUser!.user_id && b.question_id === questionId)
+      (b) => !(b.user_id === subjectId && b.question_id === questionId)
     );
     db.save();
     return res.json({ ok: true });
   });
 
-  app.post('/api/history', requireAuth, (req: AuthedRequest, res: Response) => {
+  app.post('/api/history', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
     const bookId = normalizeText(req.body?.book_id);
     const category = validateCategory(req.body?.category) || 'VIQ';
     const state = db.getState();
@@ -1694,7 +869,7 @@ async function startServer() {
     if (!book) return res.status(404).json({ error: 'Book not found.' });
 
     const existing = state.history.find(
-      (h) => h.user_id === req.currentUser!.user_id && h.book_id === bookId
+      (h) => h.user_id === subjectId && h.book_id === bookId
     );
     const incomingChapters = Array.isArray(req.body?.completed_chapters)
       ? req.body.completed_chapters
@@ -1706,10 +881,10 @@ async function startServer() {
     ).sort((a, b) => a - b);
 
     state.history = state.history.filter(
-      (h) => !(h.user_id === req.currentUser!.user_id && h.book_id === bookId)
+      (h) => !(h.user_id === subjectId && h.book_id === bookId)
     );
     state.history.unshift({
-      user_id: req.currentUser!.user_id,
+      user_id: subjectId,
       book_id: bookId,
       nepali_name: book.nepali_name,
       english_name: book.english_name,
@@ -1725,7 +900,7 @@ async function startServer() {
   });
 
   // ==================== MULTI-PROVIDER AI BIBLE ASSISTANT (FREELLMAPI PRIMARY + GEMINI & OPENROUTER SECONDARY) ====================
-  app.get('/api/ai/status', (_req: AuthedRequest, res: Response) => {
+  app.get('/api/ai/status', (_req: Request, res: Response) => {
     const state = db.getState();
     const envReport = validateEnvironmentConfig();
     const snapshot = getAiProviderStatusSnapshot(
@@ -1769,7 +944,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/assistant', async (req: AuthedRequest, res: Response) => {
+  app.post('/api/ai/assistant', async (req: Request, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.ai_assistant_enabled) {
       return res.status(503).json({
@@ -1779,17 +954,10 @@ async function startServer() {
     }
 
     const ip = getClientIp(req);
-    const rateKey = req.currentUser ? `ai:usr:${req.currentUser.user_id}` : `ai:ip:${ip}`;
+    const rateKey = `ai:ip:${ip}`;
     const rate = checkAiRateLimit(rateKey);
     if (!rate.allowed) {
       recordAiRateLimitHit();
-      db.logSecurity(
-        'AI_RATE_LIMITED',
-        req.currentUser?.email || 'guest',
-        ip,
-        'blocked',
-        'AI Assistant request limit exceeded'
-      );
       return res.status(429).json({
         error: `Free usage limit reached to protect zero-budget quotas. Please wait ${rate.retryAfterSec} seconds before asking another question.`,
         code: 'RATE_LIMITED',
@@ -1860,7 +1028,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/ai/assistant/stream', async (req: AuthedRequest, res: Response) => {
+  app.post('/api/ai/assistant/stream', async (req: Request, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.ai_assistant_enabled) {
       return res.status(503).json({
@@ -1870,17 +1038,10 @@ async function startServer() {
     }
 
     const ip = getClientIp(req);
-    const rateKey = req.currentUser ? `ai:usr:${req.currentUser.user_id}` : `ai:ip:${ip}`;
+    const rateKey = `ai:ip:${ip}`;
     const rate = checkAiRateLimit(rateKey);
     if (!rate.allowed) {
       recordAiRateLimitHit();
-      db.logSecurity(
-        'AI_RATE_LIMITED',
-        req.currentUser?.email || 'guest',
-        ip,
-        'blocked',
-        'AI Assistant streaming request limit exceeded'
-      );
       return res.status(429).json({
         error: `Free usage limit reached to protect zero-budget quotas. Please wait ${rate.retryAfterSec} seconds before asking another question.`,
         code: 'RATE_LIMITED',
@@ -1983,7 +1144,7 @@ async function startServer() {
     }
   });
 
-  // Google Gemini Female Voice TTS (Kore · gemini-3.8-flash-lite-tts)
+  // Google Gemini Female Voice TTS
   app.get('/api/bible/status', (_req: Request, res: Response) => {
     return res.json(getBibleVersesStatus());
   });
@@ -2016,7 +1177,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/tts', async (req: AuthedRequest, res: Response) => {
+  app.post('/api/ai/tts', async (req: Request, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.ai_assistant_enabled) {
       return res.status(503).json({
@@ -2050,7 +1211,7 @@ async function startServer() {
   }, 3000);
 
   // Intelligent Answer Evaluator (Module 3)
-  app.post('/api/ai/check-answer', async (req: AuthedRequest, res: Response) => {
+  app.post('/api/ai/check-answer', async (req: Request, res: Response) => {
     const state = db.getState();
     if (!state.app_settings.ai_assistant_enabled) {
       return res.status(403).json({ error: 'JONU AI assistant is currently disabled by administrator.' });
@@ -2060,7 +1221,7 @@ async function startServer() {
       return res.status(400).json({ error: 'User answer and reference answer are required.' });
     }
     const ip = getClientIp(req);
-    const rateKey = req.currentUser ? `ai:usr:${req.currentUser.user_id}` : `ai:ip:${ip}`;
+    const rateKey = `ai:ip:${ip}`;
     const rate = checkAiRateLimit(rateKey);
     if (!rate.allowed) {
       return res.status(429).json({ error: `Rate limit reached. Please wait ${rate.retryAfterSec} seconds.` });
@@ -2123,7 +1284,7 @@ Return STRICT JSON format:
     }
   });
 
-  app.get('/api/admin/ai/status', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/ai/status', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     const state = db.getState();
     const snapshot = getAiProviderStatusSnapshot(
       state.app_settings.gemini_model,
@@ -2135,7 +1296,7 @@ Return STRICT JSON format:
     return res.json({ status: snapshot });
   });
 
-  app.post('/api/admin/ai/verify-models', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/ai/verify-models', requireAdminDashboardEnabled, async (_req: Request, res: Response) => {
     const state = db.getState();
     const candidates = Array.from(
       new Set([
@@ -2158,8 +1319,23 @@ Return STRICT JSON format:
     });
   });
 
-  // ==================== ADMIN CMS ROUTES (STRICT RBAC + 2FA) ====================
-  app.get('/api/admin/overview', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  // ==================== ADMIN CMS ROUTES (GATED BY ADMIN ON/OFF SETTING) ====================
+  app.get('/api/admin/sync/state', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
+    const state = db.getState();
+    return res.json({
+      books: state.books,
+      questions: state.questions,
+      illustrations: state.illustrations,
+      requests: state.requests,
+      ad_settings: state.ad_settings,
+      app_settings: {
+        ...state.app_settings,
+        admin_dashboard_enabled: db.isAdminDashboardEnabled(),
+      },
+    });
+  });
+
+  app.get('/api/admin/overview', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     const state = db.getState();
     const viqTotal = state.questions.filter((q) => q.category === 'VIQ').length;
     const dqTotal = state.questions.filter((q) => q.category === 'DQ').length;
@@ -2176,7 +1352,6 @@ Return STRICT JSON format:
         hbq_total: hbqTotal,
         published_questions: publishedCount,
         draft_questions: draftCount,
-        registered_users: state.users.length,
         total_book_unlocks: state.unlocks.length,
         pending_requests: state.requests.filter((r) => r.status === 'Pending').length,
         total_illustrations: state.illustrations.length,
@@ -2185,7 +1360,7 @@ Return STRICT JSON format:
     });
   });
 
-  app.put('/api/admin/books/:bookId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.put('/api/admin/books/:bookId', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const { bookId } = req.params;
     const state = db.getState();
     const book = state.books.find((b) => b.book_id === bookId);
@@ -2204,8 +1379,6 @@ Return STRICT JSON format:
     book.updated_at = new Date().toISOString();
     db.save();
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'UPDATE_BOOK',
       bookId,
       `Updated book ${book.english_name} (v${book.content_version}, free=${book.is_free})`
@@ -2213,7 +1386,7 @@ Return STRICT JSON format:
     return res.json({ book });
   });
 
-  app.get('/api/admin/questions', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/questions', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const bookId = normalizeText(req.query.bookId);
     const category = normalizeText(req.query.category).toUpperCase();
     const status = normalizeText(req.query.status);
@@ -2246,7 +1419,7 @@ Return STRICT JSON format:
     return res.json({ questions: list });
   });
 
-  app.post('/api/admin/questions', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/questions', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const bookId = normalizeText(req.body?.book_id) || 'whole_bible';
     const category = validateCategory(req.body?.category);
     const questionNumber = Number(req.body?.question_number);
@@ -2286,22 +1459,26 @@ Return STRICT JSON format:
     if (status === 'Published') bumpBookVersion(bookId);
     db.save();
 
+    const updatedBook = state.books.find((b) => b.book_id === bookId);
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'CREATE_QUESTION',
       newQ.question_id,
       `Added ${category} #${questionNumber} in ${book ? book.english_name : 'Whole Bible'} (${status})`
     );
-    return res.status(201).json({ question: newQ });
+    return res.status(201).json({
+      question: newQ,
+      updatedBooks: updatedBook ? [updatedBook] : [],
+      total_questions: state.questions.length,
+    });
   });
 
-  app.put('/api/admin/questions/:questionId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.put('/api/admin/questions/:questionId', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const { questionId } = req.params;
     const state = db.getState();
     const q = state.questions.find((item) => item.question_id === questionId);
     if (!q) return res.status(404).json({ error: 'Question not found.' });
 
+    const prevBookId = q.book_id;
     const nextCategory = req.body?.category ? validateCategory(req.body.category) : q.category;
     if (req.body?.category && !nextCategory) {
       return res.status(400).json({ error: 'Category must be VIQ, DQ, or HBQ.' });
@@ -2346,19 +1523,27 @@ Return STRICT JSON format:
     }
     q.updated_at = new Date().toISOString();
     bumpBookVersion(q.book_id);
+    if (prevBookId !== q.book_id) {
+      bumpBookVersion(prevBookId);
+    }
     db.save();
 
+    const affectedBookIds = new Set([q.book_id, prevBookId]);
+    const updatedBooks = state.books.filter((b) => affectedBookIds.has(b.book_id));
+
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'UPDATE_QUESTION',
       q.question_id,
       `Updated ${q.category} #${q.question_number} in ${q.book_id}`
     );
-    return res.json({ question: q });
+    return res.json({
+      question: q,
+      updatedBooks,
+      total_questions: state.questions.length,
+    });
   });
 
-  app.delete('/api/admin/questions/:questionId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.delete('/api/admin/questions/:questionId', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const { questionId } = req.params;
     const state = db.getState();
     const target = state.questions.find((q) => q.question_id === questionId);
@@ -2366,42 +1551,96 @@ Return STRICT JSON format:
     state.questions = state.questions.filter((q) => q.question_id !== questionId);
     bumpBookVersion(target.book_id);
     db.save();
+    const updatedBook = state.books.find((b) => b.book_id === target.book_id);
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'DELETE_QUESTION',
       questionId,
       `Deleted ${target.category} #${target.question_number} from ${target.book_id}`
     );
-    return res.json({ ok: true });
+    return res.json({
+      ok: true,
+      deleted_ids: [questionId],
+      updatedBooks: updatedBook ? [updatedBook] : [],
+      total_questions: state.questions.length,
+    });
   });
 
-  app.post('/api/admin/questions/bulk-delete', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/questions/bulk-delete', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const ids = Array.isArray(req.body?.question_ids) ? req.body.question_ids.map(String) : [];
     if (ids.length === 0) return res.status(400).json({ error: 'No questions selected.' });
     const state = db.getState();
     const affectedBooks = new Set<string>();
+    const deletedIds: string[] = [];
     const idSet = new Set(ids);
     state.questions = state.questions.filter((q) => {
       if (idSet.has(q.question_id)) {
         affectedBooks.add(q.book_id);
+        deletedIds.push(q.question_id);
         return false;
       }
       return true;
     });
     for (const bId of affectedBooks) bumpBookVersion(bId);
     db.save();
+    const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'BULK_DELETE_QUESTIONS',
-      `${ids.length} items`,
-      `Bulk deleted ${ids.length} questions`
+      `${deletedIds.length} items`,
+      `Bulk deleted ${deletedIds.length} questions`
     );
-    return res.json({ ok: true, deleted_count: ids.length });
+    return res.json({
+      ok: true,
+      deleted_count: deletedIds.length,
+      deleted_ids: deletedIds,
+      updatedBooks,
+      total_questions: state.questions.length,
+    });
   });
 
-  app.post('/api/admin/questions/bulk-status', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/questions/delete-all', requireAdminDashboardEnabled, (req: Request, res: Response) => {
+    const bookId = normalizeText(req.body?.book_id || 'ALL');
+    const category = normalizeText(req.body?.category || 'ALL').toUpperCase();
+    const status = normalizeText(req.body?.status || 'ALL');
+    const state = db.getState();
+    const affectedBooks = new Set<string>();
+    const deletedIds: string[] = [];
+
+    state.questions = state.questions.filter((q) => {
+      const matchBook = !bookId || bookId === 'ALL' || q.book_id === bookId;
+      const matchCat =
+        !category ||
+        category === 'ALL' ||
+        ((category === 'VIQ' || category === 'DQ' || category === 'HBQ') && q.category === category);
+      const matchStatus =
+        !status ||
+        status === 'ALL' ||
+        ((status === 'Published' || status === 'Draft') && q.publication_status === status);
+      if (matchBook && matchCat && matchStatus) {
+        affectedBooks.add(q.book_id);
+        deletedIds.push(q.question_id);
+        return false;
+      }
+      return true;
+    });
+
+    for (const bId of affectedBooks) bumpBookVersion(bId);
+    db.save();
+    const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
+    db.logActivity(
+      'DELETE_ALL_QUESTIONS',
+      `${bookId}/${category}`,
+      `Deleted ${deletedIds.length} questions (filter: book=${bookId}, category=${category}, status=${status})`
+    );
+    return res.json({
+      ok: true,
+      deleted_count: deletedIds.length,
+      deleted_ids: deletedIds,
+      updatedBooks,
+      total_questions: state.questions.length,
+    });
+  });
+
+  app.post('/api/admin/questions/bulk-status', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const ids = Array.isArray(req.body?.question_ids) ? req.body.question_ids.map(String) : [];
     const status = validateStatus(req.body?.status);
     if (ids.length === 0 || !status) {
@@ -2410,30 +1649,34 @@ Return STRICT JSON format:
     const state = db.getState();
     const idSet = new Set(ids);
     const affectedBooks = new Set<string>();
-    let updated = 0;
+    const updatedQuestions: QuizQuestion[] = [];
     const now = new Date().toISOString();
     for (const q of state.questions) {
       if (idSet.has(q.question_id)) {
         q.publication_status = status;
         q.updated_at = now;
         affectedBooks.add(q.book_id);
-        updated++;
+        updatedQuestions.push(q);
       }
     }
     for (const bId of affectedBooks) bumpBookVersion(bId);
     db.save();
+    const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'BULK_STATUS_UPDATE',
       status,
-      `Set ${updated} questions to ${status}`
+      `Set ${updatedQuestions.length} questions to ${status}`
     );
-    return res.json({ ok: true, updated_count: updated });
+    return res.json({
+      ok: true,
+      updated_count: updatedQuestions.length,
+      updatedQuestions,
+      updatedBooks,
+    });
   });
 
   // Bulk CSV & XLSX Import with strict validation, duplicate detection & atomic safety
-  app.post('/api/admin/import', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/import', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const fileBase64 = normalizeText(req.body?.fileBase64);
     const fileName = normalizeText(req.body?.fileName).toLowerCase();
     const defaultCategory = validateCategory(req.body?.defaultCategory);
@@ -2466,7 +1709,7 @@ Return STRICT JSON format:
     const now = new Date().toISOString();
 
     rows.forEach((rawRow, idx) => {
-      const rowNum = idx + 2; // 1-based + header row
+      const rowNum = idx + 2;
       const bookIdRaw = normalizeText(rawRow.book_id).toLowerCase();
       const bookNameRaw = normalizeText(rawRow.book_name);
       const categoryRaw = validateCategory(rawRow.category) || defaultCategory;
@@ -2545,7 +1788,6 @@ Return STRICT JSON format:
       });
     });
 
-    // Only commit valid non-duplicate rows; never damage existing published content
     const affectedBooks = new Set<string>();
     for (const q of stagedQuestions) {
       state.questions.push(q);
@@ -2553,10 +1795,9 @@ Return STRICT JSON format:
     }
     for (const bId of affectedBooks) bumpBookVersion(bId);
     if (stagedQuestions.length > 0) db.save();
+    const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
 
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'BULK_IMPORT',
       fileName || 'upload',
       `Imported ${stagedQuestions.length} rows, skipped ${skippedDuplicates} duplicates, ${errors.length} errors`
@@ -2569,16 +1810,17 @@ Return STRICT JSON format:
       error_count: errors.length,
       errors: errors.slice(0, 50),
     };
-    return res.json({ report });
+    return res.json({ report, importedQuestions: stagedQuestions, updatedBooks });
   });
 
   // Export CSV / XLSX
-  app.get('/api/admin/export', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/export', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const format = normalizeText(req.query.format).toLowerCase() === 'csv' ? 'csv' : 'xlsx';
     const category = normalizeText(req.query.category).toUpperCase();
     const bookId = normalizeText(req.query.bookId);
 
     const state = db.getState();
+    const bookMap = new Map(state.books.map((b) => [b.book_id, b]));
     const filtered = state.questions.filter((q) => {
       if (bookId && bookId !== 'ALL' && q.book_id !== bookId) return false;
       if ((category === 'VIQ' || category === 'DQ' || category === 'HBQ') && q.category !== category) {
@@ -2588,7 +1830,7 @@ Return STRICT JSON format:
     });
 
     const rows = filtered.map((q) => {
-      const book = state.books.find((b) => b.book_id === q.book_id);
+      const book = bookMap.get(q.book_id);
       return {
         book_id: q.book_id,
         book_name: q.book_id === 'whole_bible' ? 'सम्पूर्ण बाइबल' : book ? book.nepali_name : q.book_id,
@@ -2606,8 +1848,6 @@ Return STRICT JSON format:
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Nepali_Bible_Questions');
 
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'EXPORT_CONTENT',
       format.toUpperCase(),
       `Exported ${rows.length} questions as ${format.toUpperCase()}`
@@ -2629,7 +1869,7 @@ Return STRICT JSON format:
     return res.send(buffer);
   });
 
-  app.get('/api/admin/template', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/template', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const format = normalizeText(req.query.format).toLowerCase() === 'csv' ? 'csv' : 'xlsx';
     const sampleRows = [
       {
@@ -2686,7 +1926,7 @@ Return STRICT JSON format:
   });
 
   // Question Requests Review Queue
-  app.get('/api/admin/requests', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/requests', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     const requests = db
       .getState()
       .requests.slice()
@@ -2694,7 +1934,7 @@ Return STRICT JSON format:
     return res.json({ requests });
   });
 
-  app.post('/api/admin/requests/:requestId/review', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/requests/:requestId/review', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const { requestId } = req.params;
     const action = normalizeText(req.body?.action).toLowerCase();
     const adminNote = normalizeText(req.body?.admin_note);
@@ -2714,8 +1954,9 @@ Return STRICT JSON format:
     reqItem.status = action === 'approve' ? 'Approved' : 'Rejected';
     reqItem.admin_note = adminNote || undefined;
     reqItem.reviewed_at = now;
-    reqItem.reviewed_by = req.currentUser!.email;
+    reqItem.reviewed_by = 'admin';
 
+    let publishedQuestion: QuizQuestion | undefined;
     if (action === 'approve') {
       const targetCategory = overrideCategory || reqItem.category;
       const existingInCat = state.questions.filter(
@@ -2724,7 +1965,7 @@ Return STRICT JSON format:
       const nextNum =
         existingInCat.reduce((max, q) => Math.max(max, q.question_number), 0) + 1;
 
-      const publishedQ: QuizQuestion = {
+      publishedQuestion = {
         question_id: `q_${crypto.randomUUID().slice(0, 10)}`,
         book_id: reqItem.book_id,
         category: targetCategory,
@@ -2736,35 +1977,38 @@ Return STRICT JSON format:
         created_at: now,
         updated_at: now,
       };
-      state.questions.push(publishedQ);
+      state.questions.push(publishedQuestion);
       bumpBookVersion(reqItem.book_id);
       db.logActivity(
-        req.currentUser!.user_id,
-        req.currentUser!.email,
         'APPROVE_QUESTION_REQUEST',
         reqItem.request_id,
         `Approved & published to ${targetCategory} in ${reqItem.book_id}`
       );
     } else {
       db.logActivity(
-        req.currentUser!.user_id,
-        req.currentUser!.email,
         'REJECT_QUESTION_REQUEST',
         reqItem.request_id,
-        `Rejected request from ${reqItem.user_email}`
+        `Rejected request from ${reqItem.user_name}`
       );
     }
 
     db.save();
-    return res.json({ request: reqItem });
+    const updatedBook = action === 'approve'
+      ? state.books.find((b) => b.book_id === reqItem.book_id)
+      : undefined;
+    return res.json({
+      request: reqItem,
+      publishedQuestion,
+      updatedBooks: updatedBook ? [updatedBook] : [],
+    });
   });
 
   // Bible Illustrations & Image Upload Management
-  app.get('/api/admin/illustrations', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/illustrations', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     return res.json({ illustrations: db.getState().illustrations });
   });
 
-  app.post('/api/admin/illustrations/upload', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/illustrations/upload', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const title = normalizeText(req.body?.title);
     const nepaliCaption = normalizeText(req.body?.nepali_caption);
     const categoryTag = normalizeText(req.body?.category_tag) || 'Custom Illustration';
@@ -2799,8 +2043,6 @@ Return STRICT JSON format:
     db.getState().illustrations.unshift(illustration);
     db.save();
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'UPLOAD_ILLUSTRATION',
       illustration.illustration_id,
       `Uploaded Bible illustration "${title}"`
@@ -2808,7 +2050,7 @@ Return STRICT JSON format:
     return res.status(201).json({ illustration });
   });
 
-  app.delete('/api/admin/illustrations/:illustrationId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.delete('/api/admin/illustrations/:illustrationId', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const { illustrationId } = req.params;
     const state = db.getState();
     const item = state.illustrations.find((i) => i.illustration_id === illustrationId);
@@ -2816,7 +2058,6 @@ Return STRICT JSON format:
     if (item.is_builtin) {
       return res.status(400).json({ error: 'Built-in classical Bible illustrations cannot be deleted.' });
     }
-    // Reassign any book using this illustration back to default
     for (const b of state.books) {
       if (b.illustration_id === illustrationId) {
         b.illustration_id = 'ill_genesis_creation';
@@ -2829,8 +2070,6 @@ Return STRICT JSON format:
     state.illustrations = state.illustrations.filter((i) => i.illustration_id !== illustrationId);
     db.save();
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'DELETE_ILLUSTRATION',
       illustrationId,
       `Deleted custom illustration "${item.title}"`
@@ -2838,42 +2077,8 @@ Return STRICT JSON format:
     return res.json({ ok: true });
   });
 
-  // User Management
-  app.get('/api/admin/users', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    const users = db.getState().users.map(sanitizeUser);
-    return res.json({ users });
-  });
-
-  app.put('/api/admin/users/:userId', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const { userId } = req.params;
-    const state = db.getState();
-    const target = state.users.find((u) => u.user_id === userId);
-    if (!target) return res.status(404).json({ error: 'User not found.' });
-    if (target.user_id === req.currentUser!.user_id && req.body?.account_status === 'suspended') {
-      return res.status(400).json({ error: 'You cannot suspend your own active admin session.' });
-    }
-    if (req.body?.account_status === 'active' || req.body?.account_status === 'suspended') {
-      target.account_status = req.body.account_status;
-    }
-    if (req.body?.role === 'user' || req.body?.role === 'admin') {
-      if (target.user_id === req.currentUser!.user_id && req.body.role !== 'admin') {
-        return res.status(400).json({ error: 'Cannot remove your own admin role.' });
-      }
-      target.role = req.body.role;
-    }
-    db.save();
-    db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
-      'UPDATE_USER',
-      target.user_id,
-      `Updated user ${target.email} (status=${target.account_status}, role=${target.role})`
-    );
-    return res.json({ user: sanitizeUser(target) });
-  });
-
   // Advertisement & Application Settings
-  app.get('/api/admin/ads/status', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/ads/status', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     const state = db.getState();
     const resolved = resolveServerAdConfig(state.ad_settings);
     return res.json({
@@ -2887,7 +2092,7 @@ Return STRICT JSON format:
     });
   });
 
-  app.put('/api/admin/settings/ads', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.put('/api/admin/settings/ads', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const ads = db.getState().ad_settings;
     if (typeof req.body?.ads_enabled === 'boolean') ads.ads_enabled = req.body.ads_enabled;
     if (typeof req.body?.test_mode === 'boolean') ads.test_mode = req.body.test_mode;
@@ -2907,8 +2112,6 @@ Return STRICT JSON format:
     }
     db.save();
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'UPDATE_AD_SETTINGS',
       'ad_settings',
       `Ads enabled=${ads.ads_enabled}, test_mode=${ads.test_mode}, banner=${ads.banner_enabled}, rewarded=${ads.rewarded_enabled}`
@@ -2916,10 +2119,10 @@ Return STRICT JSON format:
     return res.json({ adSettings: ads });
   });
 
-  app.put('/api/admin/settings/app', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.put('/api/admin/settings/app', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const settings = db.getState().app_settings;
-    if (typeof req.body?.registration_enabled === 'boolean') {
-      settings.registration_enabled = req.body.registration_enabled;
+    if (typeof req.body?.admin_dashboard_enabled === 'boolean') {
+      settings.admin_dashboard_enabled = req.body.admin_dashboard_enabled;
     }
     if (typeof req.body?.ai_assistant_enabled === 'boolean') {
       settings.ai_assistant_enabled = req.body.ai_assistant_enabled;
@@ -2974,26 +2177,25 @@ Return STRICT JSON format:
     }
     db.save();
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'UPDATE_APP_SETTINGS',
       'app_settings',
-      `Updated application configuration (primary=${settings.ai_provider}, gemini=${settings.gemini_model}, openrouter=${settings.openrouter_model})`
+      `Updated app configuration (admin_enabled=${db.isAdminDashboardEnabled()}, primary=${settings.ai_provider})`
     );
-    return res.json({ appSettings: settings });
+    return res.json({
+      appSettings: {
+        ...settings,
+        admin_dashboard_enabled: db.isAdminDashboardEnabled(),
+      },
+    });
   });
 
   // Logs
-  app.get('/api/admin/logs/activity', requireAdmin, (_req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/logs/activity', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     return res.json({ logs: db.getState().activity_logs.slice(0, 150) });
   });
 
-  app.get('/api/admin/logs/security', requireAdmin, (_req: AuthedRequest, res: Response) => {
-    return res.json({ logs: db.getState().security_logs.slice(0, 150) });
-  });
-
   // Backup & Restore
-  app.get('/api/admin/backup', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.get('/api/admin/backup', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     const state = db.getState();
     const snapshot = {
       exported_at: new Date().toISOString(),
@@ -3006,8 +2208,6 @@ Return STRICT JSON format:
       app_settings: state.app_settings,
     };
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'BACKUP_EXPORT',
       'full_snapshot',
       'Downloaded full CMS content backup'
@@ -3020,7 +2220,7 @@ Return STRICT JSON format:
     return res.send(JSON.stringify(snapshot, null, 2));
   });
 
-  app.post('/api/admin/restore', requireAdmin, (req: AuthedRequest, res: Response) => {
+  app.post('/api/admin/restore', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const snapshot = req.body?.snapshot;
     if (
       !snapshot ||
@@ -3043,8 +2243,6 @@ Return STRICT JSON format:
     if (snapshot.app_settings) current.app_settings = { ...current.app_settings, ...snapshot.app_settings };
     db.replaceState(current);
     db.logActivity(
-      req.currentUser!.user_id,
-      req.currentUser!.email,
       'BACKUP_RESTORE',
       'full_snapshot',
       `Restored ${snapshot.questions.length} questions across 66 books`

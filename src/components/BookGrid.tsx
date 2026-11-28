@@ -204,25 +204,37 @@ export const BookGrid: React.FC<BookGridProps> = ({
           </svg>
 
           <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-3 max-w-2xl">
-              <div className="text-[11px] sm:text-xs font-semibold tracking-[0.14em] uppercase text-amber-100/85">
-                BIBLE Q&amp;A LIBRARY
+            <div className="space-y-4 max-w-2xl">
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden shrink-0 shadow-lg border-2 border-amber-300/70 bg-[#4D170F]">
+                  <img
+                    src="/src/assets/images/nepali_bible_logo_1795804772428.jpg"
+                    alt="Nepali Bible Quiz Logo"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover scale-110"
+                  />
+                </div>
+                <div>
+                  <div className="text-[11px] sm:text-xs font-semibold tracking-[0.14em] uppercase text-amber-100/85">
+                    CLASSIC ROYAL · BIBLE Q&amp;A LIBRARY
+                  </div>
+                  <h1 className="text-3xl sm:text-4xl font-bold font-nepali tracking-tight text-white [text-wrap:balance]">
+                    बाइबल प्रश्नोत्तर
+                  </h1>
+                </div>
               </div>
-              <h1 className="text-3xl sm:text-4xl font-bold font-nepali tracking-tight text-white [text-wrap:balance]">
-                बाइबल प्रश्नोत्तर
-              </h1>
-              <p className="text-sm sm:text-base text-amber-50/90 leading-relaxed max-w-xl">
-                Questions and answers from all 66 books. Start with Genesis — free and offline.
+              <p className="text-sm sm:text-base text-amber-50/95 leading-relaxed max-w-xl font-nepali">
+                सबै ६६ पुस्तकका सरल बाइबल प्रश्न र उत्तर — नानीहरू र सबैका लागि। Start with Genesis — free, easy, and works offline.
               </p>
 
-              <div className="pt-2 flex flex-wrap items-center gap-3">
+              <div className="pt-1 flex flex-wrap items-center gap-3">
                 {genesisBook && (
                   <button
                     type="button"
                     onClick={() => onSelectBook(genesisBook)}
                     className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#FFFDF9] hover:bg-amber-50 text-[#6D2418] text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors whitespace-nowrap shrink-0 font-nepali"
                   >
-                    <span>Read उत्पत्ति</span>
+                    <span>Read उत्पत्ति (Start Free)</span>
                   </button>
                 )}
 

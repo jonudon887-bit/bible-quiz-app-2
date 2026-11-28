@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen,
   Download,
   Library,
   Moon,
   Search,
-  ShieldCheck,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -18,16 +16,14 @@ import type {
   QuestionCategory,
   QuizQuestion,
   ReadingHistoryItem,
-  UserAccount,
   UserPreferences,
 } from './types.ts';
 import {
   BUILTIN_ILLUSTRATIONS,
   INITIAL_BIBLE_BOOKS,
 } from './data/bibleBooksData.ts';
-import { apiRequest, clearSessionToken } from './utils/api.ts';
+import { apiRequest } from './utils/api.ts';
 import {
-  DEFAULT_PREFERENCES,
   getOfflineBook,
   listOfflineBooks,
   loadLocalBookmarks,
@@ -47,7 +43,6 @@ import { RewardedAdModal } from './components/RewardedAdModal.tsx';
 import { SearchView } from './components/SearchView.tsx';
 import { QuestionRequestView } from './components/QuestionRequestView.tsx';
 import { AiAssistantView } from './components/AiAssistantView.tsx';
-import { AuthView, type AuthTab } from './components/AuthView.tsx';
 import {
   BookmarksView,
   DownloadedBooksView,
@@ -58,13 +53,15 @@ import {
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AdMobBanner } from './components/AdMobBanner.tsx';
 import { JonuFloatingOrb } from './components/JonuFloatingOrb.tsx';
-import { VerifyAdminModal } from './components/VerifyAdminModal.tsx';
 import { HollBibleView } from './components/HollBibleView.tsx';
 import { ADMOB_TEST_IDS } from './config/admobConfig.ts';
 import { initializeAdMobAndConsent } from './services/admobService.ts';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from './firebase.ts';
-import { loadUserBookRecords } from './services/firestoreBookRecords.ts';
+import { validateFirestoreConnection } from './firebase.ts';
+import {
+  fetchFirestoreSnapshot,
+  pushFullSnapshotToFirestore,
+  subscribeToFirestoreCmsChanges,
+} from './services/firestoreCmsSync.ts';
 
 const DEFAULT_AD_SETTINGS: AdSettings = {
   ads_enabled: true,
@@ -81,9 +78,9 @@ const DEFAULT_AD_SETTINGS: AdSettings = {
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   app_name: 'Nepali Bible Quiz App',
-  registration_enabled: true,
+  admin_dashboard_enabled: true,
   ai_assistant_enabled: true,
-  ai_provider: 'freellmapi',
+  ai_provider: 'gemini',
   freellmapi_model: 'auto',
   gemini_model: 'gemini-3.1-flash-lite',
   openrouter_model: 'openrouter/free',
@@ -113,13 +110,6 @@ export default function App() {
   const [adSettings, setAdSettings] = useState<AdSettings>(DEFAULT_AD_SETTINGS);
   const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
 
-  const [user, setUser] = useState<UserAccount | null>(null);
-  const [hasConfiguredAdmin, setHasConfiguredAdmin] = useState(false);
-  const [twoFactorVerified, setTwoFactorVerified] = useState(false);
-  const [authInitialTab, setAuthInitialTab] = useState<AuthTab>('user_signin');
-  const authEpochRef = useRef(0);
-  const initialAdminRoutedRef = useRef(false);
-
   const [preferences, setPreferences] = useState<UserPreferences>(() => loadPreferences());
   const [downloadedBookIds, setDownloadedBookIds] = useState<Set<string>>(
     () => new Set(['genesis'])
@@ -141,66 +131,6 @@ export default function App() {
     book: BibleBook | null;
     category?: QuestionCategory;
   }>({ book: null });
-
-  const [showVerifyAdminModal, setShowVerifyAdminModal] = useState(false);
-  const [longPressProgress, setLongPressProgress] = useState(0);
-  const [isLongPressing, setIsLongPressing] = useState(false);
-  const longPressIntervalRef = useRef<number | null>(null);
-  const longPressStartRef = useRef<number>(0);
-
-  const handleLogoPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    setIsLongPressing(true);
-    setLongPressProgress(0);
-    longPressStartRef.current = Date.now();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-
-    if (longPressIntervalRef.current) {
-      clearInterval(longPressIntervalRef.current);
-    }
-
-    longPressIntervalRef.current = window.setInterval(() => {
-      const elapsed = Date.now() - longPressStartRef.current;
-      const pct = Math.min(100, (elapsed / 7000) * 100);
-      setLongPressProgress(pct);
-      if (elapsed >= 7000) {
-        if (longPressIntervalRef.current) {
-          clearInterval(longPressIntervalRef.current);
-          longPressIntervalRef.current = null;
-        }
-        setIsLongPressing(false);
-        setLongPressProgress(0);
-        setShowVerifyAdminModal(true);
-      }
-    }, 40);
-  };
-
-  const handleLogoPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (longPressIntervalRef.current) {
-      clearInterval(longPressIntervalRef.current);
-      longPressIntervalRef.current = null;
-    }
-    setIsLongPressing(false);
-    setLongPressProgress(0);
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleLogoClick = () => {
-    const boundAdmin = localStorage.getItem('nbq_bound_admin_email');
-    if ((boundAdmin && user?.role === 'admin') || isAuthenticatedAdmin) {
-      setRoute('admin');
-    } else {
-      setRoute('home');
-    }
-  };
 
   // Sync theme to <html>
   useEffect(() => {
@@ -226,18 +156,97 @@ export default function App() {
     setDownloadedBookIds(new Set(bundles.map((b) => b.book_id)));
   };
 
-  const loadBootstrapData = async () => {
-    const epochAtStart = authEpochRef.current;
-    await refreshOfflineState();
+  const runOfflineDeltaSync = async () => {
+    const localBundles = await listOfflineBooks();
+    if (localBundles.length === 0) return;
+    const versions: Record<string, number> = {};
+    const checksums: Record<string, string> = {};
+    for (const b of localBundles) {
+      versions[b.book_id] = b.content_version;
+      checksums[b.book_id] = b.file_checksum;
+    }
+    const syncRes = await apiRequest<{
+      updates: Array<{
+        book_id: string;
+        content_version: number;
+        file_checksum: string;
+        viq_questions: QuizQuestion[];
+        dq_questions: QuizQuestion[];
+        hbq_questions?: QuizQuestion[];
+      }>;
+    }>('/api/sync/check', {
+      method: 'POST',
+      body: JSON.stringify({ versions, checksums }),
+    });
+    for (const upd of syncRes.updates) {
+      await saveOfflineBook({
+        book_id: upd.book_id,
+        content_version: upd.content_version,
+        file_checksum: upd.file_checksum,
+        downloaded_at: new Date().toISOString(),
+        viq_questions: upd.viq_questions,
+        dq_questions: upd.dq_questions,
+        hbq_questions: upd.hbq_questions || [],
+      });
+    }
+  };
+
+  const applyBootstrapPayload = (bootRes: {
+    books: BibleBook[];
+    hbqTotalPublished?: number;
+    illustrations: BibleIllustration[];
+    adSettings: AdSettings;
+    appSettings: AppSettings;
+    bookmarks: BookmarkItem[];
+    history: ReadingHistoryItem[];
+  }) => {
+    setBooks(bootRes.books);
+    setActiveBook((prev) =>
+      prev ? bootRes.books.find((b) => b.book_id === prev.book_id) || prev : null
+    );
+    if (typeof bootRes.hbqTotalPublished === 'number') {
+      setHbqTotalPublished(bootRes.hbqTotalPublished);
+    }
+    setIllustrations(bootRes.illustrations);
+    setAdSettings(bootRes.adSettings);
+    setAppSettings(bootRes.appSettings);
+    if (!bootRes.appSettings.admin_dashboard_enabled) {
+      setRoute((prev) => (prev === 'admin' ? 'home' : prev));
+    }
+    void initializeAdMobAndConsent(bootRes.adSettings);
+
+    const serverUnlocked = bootRes.books
+      .filter((b) => b.is_free || b.unlocked)
+      .map((b) => b.book_id);
+    setUnlockedBookIds((prev) => new Set([...prev, ...serverUnlocked]));
+
+    if (Array.isArray(bootRes.bookmarks) && bootRes.bookmarks.length > 0) {
+      setBookmarks(bootRes.bookmarks);
+      saveLocalBookmarks(bootRes.bookmarks);
+    }
+    if (Array.isArray(bootRes.history) && bootRes.history.length > 0) {
+      setHistory(bootRes.history);
+      saveLocalHistory(bootRes.history);
+    }
+  };
+
+  const syncWithFirestore = async () => {
     try {
-      const [authRes, bootRes] = await Promise.all([
-        apiRequest<{
-          user: UserAccount | null;
-          hasConfiguredAdmin: boolean;
-          registrationEnabled: boolean;
-          twoFactorVerified: boolean;
-        }>('/api/auth/me'),
-        apiRequest<{
+      await validateFirestoreConnection();
+      const fsSnapshot = await fetchFirestoreSnapshot();
+      if (fsSnapshot.initialized) {
+        await apiRequest('/api/sync/firestore-hydrate', {
+          method: 'POST',
+          body: JSON.stringify({
+            books: fsSnapshot.books,
+            questions: fsSnapshot.questions,
+            illustrations: fsSnapshot.illustrations,
+            requests: fsSnapshot.requests,
+            app_settings: fsSnapshot.app_settings,
+            ad_settings: fsSnapshot.ad_settings,
+          }),
+        });
+        const refreshedBoot = await apiRequest<{
           books: BibleBook[];
           hbqTotalPublished?: number;
           illustrations: BibleIllustration[];
@@ -245,123 +254,84 @@ export default function App() {
           appSettings: AppSettings;
           bookmarks: BookmarkItem[];
           history: ReadingHistoryItem[];
-        }>('/api/bootstrap'),
-      ]);
-
-      if (epochAtStart === authEpochRef.current) {
-        setUser(authRes.user);
-        setHasConfiguredAdmin(authRes.hasConfiguredAdmin);
-        setTwoFactorVerified(authRes.twoFactorVerified);
-
-        if (
-          !initialAdminRoutedRef.current &&
-          authRes.user?.role === 'admin' &&
-          (!authRes.user.two_factor_enabled || authRes.twoFactorVerified)
-        ) {
-          initialAdminRoutedRef.current = true;
-          setRoute((prev) => (prev === 'home' || prev === 'auth' ? 'admin' : prev));
+        }>('/api/bootstrap');
+        applyBootstrapPayload(refreshedBoot);
+        await runOfflineDeltaSync();
+      } else {
+        // Initial one-time seed from existing backend state into Firestore
+        const serverSyncState = await apiRequest<{
+          books: BibleBook[];
+          questions: QuizQuestion[];
+          illustrations: BibleIllustration[];
+          requests: unknown[];
+          ad_settings: AdSettings;
+          app_settings: AppSettings;
+        }>('/api/admin/sync/state').catch(() => null);
+        if (serverSyncState) {
+          await pushFullSnapshotToFirestore(
+            {
+              books: serverSyncState.books,
+              questions: serverSyncState.questions,
+              illustrations: serverSyncState.illustrations,
+              requests: serverSyncState.requests as never,
+              app_settings: serverSyncState.app_settings,
+              ad_settings: serverSyncState.ad_settings,
+            },
+            { replaceExistingQuestions: false }
+          );
         }
       }
+    } catch {
+      // Non-fatal offline or rule fallback
+    }
+  };
 
-      if (authRes.user?.preferences) {
-        const merged = { ...DEFAULT_PREFERENCES, ...authRes.user.preferences };
-        setPreferences(merged);
-        savePreferences(merged);
-      }
+  const loadBootstrapData = async () => {
+    await refreshOfflineState();
+    try {
+      const bootRes = await apiRequest<{
+        books: BibleBook[];
+        hbqTotalPublished?: number;
+        illustrations: BibleIllustration[];
+        adSettings: AdSettings;
+        appSettings: AppSettings;
+        bookmarks: BookmarkItem[];
+        history: ReadingHistoryItem[];
+      }>('/api/bootstrap');
 
-      setBooks(bootRes.books);
-      if (typeof bootRes.hbqTotalPublished === 'number') {
-        setHbqTotalPublished(bootRes.hbqTotalPublished);
-      }
-      setIllustrations(bootRes.illustrations);
-      setAdSettings(bootRes.adSettings);
-      setAppSettings(bootRes.appSettings);
-      void initializeAdMobAndConsent(bootRes.adSettings);
-
-      const serverUnlocked = bootRes.books
-        .filter((b) => b.is_free || b.unlocked)
-        .map((b) => b.book_id);
-      setUnlockedBookIds((prev) => new Set([...prev, ...serverUnlocked]));
-
-      if (authRes.user) {
-        setBookmarks(bootRes.bookmarks);
-        saveLocalBookmarks(bootRes.bookmarks);
-        setHistory(bootRes.history);
-        saveLocalHistory(bootRes.history);
-      }
-
-      // Background delta sync for already downloaded books
-      const localBundles = await listOfflineBooks();
-      if (localBundles.length > 0) {
-        const versions: Record<string, number> = {};
-        for (const b of localBundles) versions[b.book_id] = b.content_version;
-        const syncRes = await apiRequest<{
-          updates: Array<{
-            book_id: string;
-            content_version: number;
-            file_checksum: string;
-            viq_questions: QuizQuestion[];
-            dq_questions: QuizQuestion[];
-            hbq_questions?: QuizQuestion[];
-          }>;
-        }>('/api/sync/check', {
-          method: 'POST',
-          body: JSON.stringify({ versions }),
-        });
-        for (const upd of syncRes.updates) {
-          await saveOfflineBook({
-            book_id: upd.book_id,
-            content_version: upd.content_version,
-            file_checksum: upd.file_checksum,
-            downloaded_at: new Date().toISOString(),
-            viq_questions: upd.viq_questions,
-            dq_questions: upd.dq_questions,
-            hbq_questions: upd.hbq_questions || [],
-          });
-        }
-      }
+      applyBootstrapPayload(bootRes);
+      await runOfflineDeltaSync();
     } catch {
       // Offline mode: local IndexedDB & seed books remain active
     }
   };
 
   useEffect(() => {
-    loadBootstrapData();
+    let unsubFirestore: (() => void) | undefined;
+    let active = true;
+    const init = async () => {
+      await loadBootstrapData();
+      if (isOnline && active) {
+        await syncWithFirestore();
+        if (active) {
+          unsubFirestore = subscribeToFirestoreCmsChanges(() => {
+            void syncWithFirestore();
+          });
+        }
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+      if (unsubFirestore) unsubFirestore();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnline]);
 
-  // Hydrate persistent book unlocks from Firebase Cloud Firestore when Google-authenticated
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (fbUser) => {
-      if (!fbUser || !fbUser.emailVerified || !isOnline) return;
-      void loadUserBookRecords(fbUser.uid)
-        .then(({ unlockedBookIds: cloudUnlocked }) => {
-          if (cloudUnlocked.length > 0) {
-            cloudUnlocked.forEach((id) => markLocalUnlocked(id));
-            setUnlockedBookIds((prev) => new Set([...prev, ...cloudUnlocked]));
-          }
-        })
-        .catch(() => {
-          // Non-fatal: server & local IndexedDB unlocks remain active
-        });
-    });
-    return () => unsub();
-  }, [isOnline]);
-
-  const updatePreferences = async (patch: Partial<UserPreferences>) => {
+  const updatePreferences = (patch: Partial<UserPreferences>) => {
     const next = { ...preferences, ...patch };
     setPreferences(next);
     savePreferences(next);
-    if (user && isOnline) {
-      try {
-        await apiRequest('/api/auth/preferences', {
-          method: 'PUT',
-          body: JSON.stringify(next),
-        });
-      } catch {
-        // local preference already saved
-      }
-    }
   };
 
   const handleSelectBook = (book: BibleBook) => {
@@ -385,7 +355,7 @@ export default function App() {
       const next = bookmarks.filter((b) => b.question_id !== q.question_id);
       setBookmarks(next);
       saveLocalBookmarks(next);
-      if (user && isOnline) {
+      if (isOnline) {
         apiRequest(`/api/bookmarks/${q.question_id}`, { method: 'DELETE' }).catch(() => {});
       }
     } else {
@@ -402,7 +372,7 @@ export default function App() {
       const next = [item, ...bookmarks];
       setBookmarks(next);
       saveLocalBookmarks(next);
-      if (user && isOnline) {
+      if (isOnline) {
         apiRequest('/api/bookmarks', {
           method: 'POST',
           body: JSON.stringify({ question_id: q.question_id }),
@@ -431,7 +401,7 @@ export default function App() {
       };
       const next = [item, ...prev.filter((h) => h.book_id !== book.book_id)].slice(0, 30);
       saveLocalHistory(next);
-      if (user && isOnline) {
+      if (isOnline) {
         apiRequest('/api/history', {
           method: 'POST',
           body: JSON.stringify({
@@ -450,25 +420,6 @@ export default function App() {
     [bookmarks]
   );
 
-  const isAuthenticatedAdmin = Boolean(
-    user?.role === 'admin' && (!user.two_factor_enabled || twoFactorVerified)
-  );
-
-  const handleLogout = async () => {
-    authEpochRef.current += 1;
-    initialAdminRoutedRef.current = false;
-    clearSessionToken();
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
-    setUser(null);
-    setTwoFactorVerified(false);
-    setAuthInitialTab('user_signin');
-    setRoute('home');
-  };
-
   const handleDownloadModalComplete = async (bookId: string) => {
     markLocalUnlocked(bookId);
     setUnlockedBookIds((prev) => new Set([...prev, bookId]));
@@ -481,7 +432,7 @@ export default function App() {
       {/* Top Bar (Strict 3-Zone Contract + Two-Line Hamburger Menu) */}
       <header className="sticky top-0 z-40 h-14 bg-[#FBF7F0]/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#EAE0D5] dark:border-slate-800">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Two-line Hamburger + Brand Title */}
+          {/* Zone 1: Two-line Hamburger + Classic Royal Logo + Brand Title */}
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
@@ -494,23 +445,19 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={handleLogoClick}
-              onPointerDown={handleLogoPointerDown}
-              onPointerUp={handleLogoPointerUp}
-              onPointerCancel={handleLogoPointerUp}
-              onPointerLeave={handleLogoPointerUp}
-              onContextMenu={(e) => e.preventDefault()}
-              className="relative text-base sm:text-lg font-bold tracking-tight text-[#231712] dark:text-slate-100 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity select-none touch-none overflow-hidden pb-1"
-              style={{ touchAction: 'none', userSelect: 'none' }}
+              onClick={() => setRoute('home')}
+              className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-[#231712] dark:text-slate-100 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
               title="Nepali Bible Quiz"
             >
-              <span>Nepali Bible Quiz</span>
-              {isLongPressing && (
-                <div
-                  className="absolute bottom-0 left-0 h-1 bg-amber-700 dark:bg-amber-400 transition-all duration-75 ease-linear rounded-full"
-                  style={{ width: `${longPressProgress}%` }}
+              <span className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-amber-500/60 bg-[#4D170F] shadow-xs">
+                <img
+                  src="/src/assets/images/nepali_bible_logo_1795804772428.jpg"
+                  alt="Nepali Bible Quiz Logo"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover scale-110"
                 />
-              )}
+              </span>
+              <span>Nepali Bible Quiz</span>
             </button>
           </div>
 
@@ -563,7 +510,7 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Theme Toggle + Primary Account Action */}
+          {/* Zone 3: Theme Toggle */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -580,16 +527,6 @@ export default function App() {
                 <Moon className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!user) setAuthInitialTab('user_signin');
-                setRoute(isAuthenticatedAdmin ? 'admin' : 'auth');
-              }}
-              className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#6E2619] dark:bg-amber-700 text-white text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-            >
-              {user ? user.name.split(' ')[0] : 'Sign In'}
-            </button>
           </div>
         </div>
       </header>
@@ -599,24 +536,14 @@ export default function App() {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         activeRoute={route}
+        adminDashboardEnabled={Boolean(appSettings.admin_dashboard_enabled)}
         onNavigate={(next) => {
-          if (next === 'admin') {
-            if (isAuthenticatedAdmin) {
-              setRoute('admin');
-            } else {
-              setShowVerifyAdminModal(true);
-              return;
-            }
-          } else if (next === 'auth' && !user) {
-            setAuthInitialTab('user_signin');
+          if (next === 'admin' && !appSettings.admin_dashboard_enabled) {
+            return;
           }
           setRoute(next);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onOpenAdminLogin={() => {
-          setShowVerifyAdminModal(true);
-        }}
-        user={user}
       />
 
       {/* Main Content */}
@@ -698,7 +625,7 @@ export default function App() {
               const next = bookmarks.filter((b) => b.question_id !== qId);
               setBookmarks(next);
               saveLocalBookmarks(next);
-              if (user && isOnline) {
+              if (isOnline) {
                 apiRequest(`/api/bookmarks/${qId}`, { method: 'DELETE' }).catch(() => {});
               }
             }}
@@ -716,10 +643,8 @@ export default function App() {
         {route === 'settings' && (
           <SettingsView
             preferences={preferences}
-            user={user}
             onUpdatePreferences={updatePreferences}
             onNavigate={setRoute}
-            onLogout={handleLogout}
           />
         )}
 
@@ -732,18 +657,15 @@ export default function App() {
 
         {route === 'request-question' && (
           <QuestionRequestView
-            user={user}
             books={books}
             initialBookId={requestPreset.bookId}
             initialCategory={requestPreset.category}
-            onGoToSignIn={() => setRoute('auth')}
           />
         )}
 
         {route === 'holl-bible' && (
           <HollBibleView
             books={books}
-            user={user}
             readingMode={preferences.reading_mode}
             fontSize={preferences.font_size}
             bookmarkedIds={bookmarkedIds}
@@ -751,7 +673,6 @@ export default function App() {
             onChangeReadingMode={(mode) => updatePreferences({ reading_mode: mode })}
             onToggleBookmark={handleToggleBookmark}
             onSelectBook={handleSelectBook}
-            onGoToSignIn={() => setRoute('auth')}
           />
         )}
 
@@ -773,61 +694,14 @@ export default function App() {
           />
         )}
 
-        {route === 'auth' && (
-          <AuthView
-            user={user}
-            hasConfiguredAdmin={hasConfiguredAdmin}
-            registrationEnabled={appSettings.registration_enabled}
-            twoFactorVerified={twoFactorVerified}
-            initialTab={authInitialTab}
-            onAuthSuccess={(loggedInUser, is2faOk) => {
-              authEpochRef.current += 1;
-              setUser(loggedInUser);
-              setTwoFactorVerified(is2faOk);
-              setHasConfiguredAdmin((prev) => prev || loggedInUser.role === 'admin');
-              if (loggedInUser.role === 'admin' && is2faOk) {
-                initialAdminRoutedRef.current = true;
-                setRoute('admin');
-              } else {
-                setRoute('home');
-              }
-              void loadBootstrapData();
-            }}
-            onLogout={handleLogout}
-            onOpenAdmin={() => setRoute('admin')}
+        {route === 'admin' && appSettings.admin_dashboard_enabled && (
+          <AdminDashboard
+            books={books}
+            illustrations={illustrations}
+            adSettings={adSettings}
+            appSettings={appSettings}
+            onDataChanged={loadBootstrapData}
           />
-        )}
-
-        {route === 'admin' && (
-          isAuthenticatedAdmin ? (
-            <AdminDashboard
-              books={books}
-              illustrations={illustrations}
-              adSettings={adSettings}
-              appSettings={appSettings}
-              user={user}
-              onLogout={handleLogout}
-              onOpenAccount={() => setRoute('auth')}
-              onDataChanged={loadBootstrapData}
-            />
-          ) : (
-            <div className="max-w-md mx-auto py-12 px-6 bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl text-center space-y-4">
-              <BookOpen className="w-8 h-8 text-amber-700 mx-auto" />
-              <h2 className="text-lg font-bold">Administrator Verification Required</h2>
-              <p className="text-sm text-stone-600 dark:text-slate-300">
-                Administrative modules are strictly protected by server-side RBAC and 2FA. Please sign in with an administrator account.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowVerifyAdminModal(true);
-                }}
-                className="min-h-[44px] px-5 py-2 rounded-lg bg-amber-700 text-white text-sm font-semibold"
-              >
-                Verify Admin Access
-              </button>
-            </div>
-          )
         )}
       </main>
 
@@ -926,17 +800,6 @@ export default function App() {
       <JonuFloatingOrb
         state="idle"
         onClick={() => setRoute('ai-assistant')}
-      />
-
-      {/* Verify Admin 7-Tap Modal */}
-      <VerifyAdminModal
-        isOpen={showVerifyAdminModal}
-        onClose={() => setShowVerifyAdminModal(false)}
-        onVerified={(adminUser) => {
-          setUser(adminUser);
-          setRoute('admin');
-          void loadBootstrapData();
-        }}
       />
     </div>
   );

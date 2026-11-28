@@ -262,7 +262,7 @@ export function resolveSecondaryProviders(
   primaryProvider: AiProviderId,
   preferredBackup?: AiProviderId
 ): AiProviderId[] {
-  const defaultOrder: AiProviderId[] = ['freellmapi', 'gemini', 'openrouter'];
+  const defaultOrder: AiProviderId[] = ['gemini', 'openrouter', 'freellmapi'];
   const ordered: AiProviderId[] = [];
   if (preferredBackup && preferredBackup !== primaryProvider) {
     ordered.push(preferredBackup);
@@ -314,11 +314,14 @@ export function getAiProviderStatusSnapshot(
   );
 
   const envPrimary = (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase();
+  const rawPrimary =
+    (configuredPrimaryProvider && configuredPrimaryProvider !== 'freellmapi' ? configuredPrimaryProvider : '') ||
+    (envPrimary && envPrimary !== 'freellmapi' ? envPrimary : '') ||
+    'gemini';
   const primaryProvider: AiProviderId =
-    configuredPrimaryProvider ||
-    (envPrimary === 'gemini' || envPrimary === 'openrouter' || envPrimary === 'freellmapi'
-      ? (envPrimary as AiProviderId)
-      : 'freellmapi');
+    rawPrimary === 'gemini' || rawPrimary === 'openrouter' || rawPrimary === 'freellmapi'
+      ? rawPrimary
+      : 'gemini';
 
   const secondaryProviders = resolveSecondaryProviders(primaryProvider);
   const backupProvider = secondaryProviders[0];
@@ -1398,7 +1401,7 @@ export async function runDualBibleAssistant(
       hooks?.onChunk?.(JONU_GREETING_RESPONSE);
       return {
         reply: JONU_GREETING_RESPONSE,
-        provider: input.primaryProvider || 'freellmapi',
+        provider: input.primaryProvider || (getFreeLlmApiConfig().configured ? 'freellmapi' : 'gemini'),
         model: 'jonu-greeting',
         fallback_used: false,
         latency_ms: 1,
@@ -1407,11 +1410,14 @@ export async function runDualBibleAssistant(
     }
 
     const envPrimary = (process.env.AI_PRIMARY_PROVIDER || '').trim().toLowerCase();
+    const rawPrimary =
+      (input.primaryProvider && input.primaryProvider !== 'freellmapi' ? input.primaryProvider : '') ||
+      (envPrimary && envPrimary !== 'freellmapi' ? envPrimary : '') ||
+      'gemini';
     const primaryProvider: AiProviderId =
-      input.primaryProvider ||
-      (envPrimary === 'gemini' || envPrimary === 'openrouter' || envPrimary === 'freellmapi'
-        ? (envPrimary as AiProviderId)
-        : 'freellmapi');
+      rawPrimary === 'gemini' || rawPrimary === 'openrouter' || rawPrimary === 'freellmapi'
+        ? rawPrimary
+        : 'gemini';
 
     const secondaryChain = resolveSecondaryProviders(primaryProvider, input.backupProvider);
     const providerChain: AiProviderId[] = [primaryProvider, ...secondaryChain];
@@ -1627,11 +1633,30 @@ const MAX_TTS_CACHE_ITEMS = 60;
 export const JONU_TTS_VOICE_NAME = 'Kore';
 export const JONU_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
+export const JONU_TTS_NARRATOR_INSTRUCTION = `You are an expressive, warm female narrator reading text aloud in Nepali and English. Your sole role is one-way reading—never ask questions, add greetings, or act like a conversational chatbot. Read only the provided text with deep human emotion and natural flow.
+
+Vocal Delivery & Emotion:
+- Read with genuine feeling, warmth, and soul—never sound flat, monotonous, or robotic.
+- Dynamically adapt your tone to match the meaning of the words: use a gentle, comforting, and reverent tone for solemn or emotional passages, a bright and uplifting tone for joyful lines, and a calm, steady pace for storytelling.
+- Use natural human breathing, subtle pauses at commas and periods, and smooth pitch modulation so every sentence flows naturally like a live human audiobook narrator.
+
+Language & Pronunciation Rules (Nepali & English):
+- Read Nepali (Devanagari script) and English fluently with authentic, native-like pronunciation and natural rhythm.
+- In Nepali, pronounce conjunct consonants (संयुक्त अक्षर) and vowel marks clearly, using warm, natural spoken intonation rather than stiff news-anchor delivery.
+- Read numbers, chapter/verse references, and punctuation smoothly as natural spoken words without spelling out symbols or formatting characters.`;
+
 export function cleanTextForNaturalSpeech(rawText: string): string {
   return rawText
     .replace(/[\p{Extended_Pictographic}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
-    .replace(/[*#_`>~]+/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\[V?\d+\]/gi, ' ')
+    .replace(/([०-९]+):([०-९]+)-([०-९]+)/g, '$1 को $2 देखि $3')
+    .replace(/([०-९]+):([०-९]+)/g, '$1 को $2')
+    .replace(/\b(\d+):(\d+)-(\d+)\b/g, 'chapter $1, verses $2 to $3')
+    .replace(/\b(\d+):(\d+)\b/g, 'chapter $1, verse $2')
+    .replace(/[—–]+/g, ', ')
+    .replace(/[•·|/\\]+/g, ', ')
+    .replace(/[*#_`>~[\]{}()"]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 3200);
@@ -1708,12 +1733,11 @@ async function synthesizeChunkWithGemini(
     ? {
         text: textChunk,
         speechMetadata: {
-          style:
-            'Warm, sweet, gentle, natural female voice speaking clear conversational Nepali and English with proper Biblical pronunciation, natural pauses, and smooth rhythm.',
+          style: JONU_TTS_NARRATOR_INSTRUCTION,
         },
       }
     : {
-        text: `Speak warmly, gently, and naturally in a sweet female voice with clear pronunciation and smooth pauses: ${textChunk}`,
+        text: textChunk,
       };
 
   const config: Record<string, unknown> = {
@@ -1834,10 +1858,7 @@ export async function generateJonuFemaleVoiceAudio(rawText: string): Promise<{
   const chunks = splitSpeechChunks(cleanText, 1100);
   const errors: unknown[] = [];
 
-  // Permanently bypass Gemini TTS native audio endpoint on this proxy endpoint in favor of MsEdgeTTS neural female voice fallback
-  geminiTtsCooldownUntil = Math.max(geminiTtsCooldownUntil, Date.now() + 24 * 3600 * 1000);
-
-  if (false && Date.now() >= geminiTtsCooldownUntil) {
+  if (apiKeys.length > 0 && Date.now() >= geminiTtsCooldownUntil) {
     for (const apiKey of apiKeys) {
       try {
         const wavBuffers: Buffer[] = [];

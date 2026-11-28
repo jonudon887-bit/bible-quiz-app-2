@@ -8,7 +8,6 @@ import {
   Clock,
   Eye,
   EyeOff,
-  HelpCircle,
   Loader2,
   Plus,
   Search,
@@ -24,13 +23,12 @@ import type {
   QuestionRequest,
   QuizQuestion,
   ReadingMode,
-  UserAccount,
 } from '../types.ts';
 import { apiRequest } from '../utils/api.ts';
+import { fsSaveQuestionRequest } from '../services/firestoreCmsSync.ts';
 
 interface HollBibleViewProps {
   books: BibleBook[];
-  user: UserAccount | null;
   readingMode?: ReadingMode;
   fontSize?: number;
   bookmarkedIds?: Set<string>;
@@ -38,7 +36,6 @@ interface HollBibleViewProps {
   onChangeReadingMode?: (mode: ReadingMode) => void;
   onToggleBookmark?: (q: QuizQuestion) => void;
   onSelectBook?: (book: BibleBook) => void;
-  onGoToSignIn: () => void;
 }
 
 interface RequestItemInput {
@@ -51,7 +48,6 @@ interface RequestItemInput {
 
 export const HollBibleView: React.FC<HollBibleViewProps> = ({
   books,
-  user,
   readingMode = 'direct',
   fontSize = 18,
   bookmarkedIds = new Set<string>(),
@@ -59,7 +55,6 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
   onChangeReadingMode,
   onToggleBookmark,
   onSelectBook,
-  onGoToSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<'read' | 'request'>('read');
 
@@ -126,7 +121,6 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
   };
 
   const fetchMyRequests = async () => {
-    if (!user) return;
     setRequestsLoading(true);
     try {
       const res = await apiRequest<{ requests: QuestionRequest[] }>('/api/requests/mine');
@@ -144,8 +138,7 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
 
   useEffect(() => {
     void fetchMyRequests();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.user_id]);
+  }, []);
 
   const filteredHbqQuestions = useMemo(() => {
     const q = hbqSearch.trim().toLowerCase();
@@ -233,10 +226,6 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
-      onGoToSignIn();
-      return;
-    }
 
     setError('');
     setSuccessMsg('');
@@ -278,7 +267,7 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
             : item.questionText.trim();
         const aText = (item.answerText || additionalInstructions).trim();
 
-        await apiRequest('/api/requests', {
+        const created = await apiRequest<{ request: QuestionRequest }>('/api/requests', {
           method: 'POST',
           body: JSON.stringify({
             book_id: item.bookId,
@@ -288,6 +277,9 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
             answer_text: aText,
           }),
         });
+        if (created?.request) {
+          await fsSaveQuestionRequest(created.request).catch(() => {});
+        }
       }
 
       setSuccessMsg('Your question request(s) have been submitted for administrator review!');
@@ -576,22 +568,6 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
 
       {/* TAB 2: REQUEST QUESTIONS (VIQ, DQ & HBQ) */}
       {activeTab === 'request' && (
-        !user ? (
-          <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-8 text-center space-y-4 shadow-sm">
-            <HelpCircle className="w-10 h-10 text-amber-700 mx-auto" />
-            <h2 className="text-lg font-bold">Sign In Required for Question Requests</h2>
-            <p className="text-sm text-stone-600 dark:text-slate-400 max-w-md mx-auto">
-              Please sign in to submit VIQ, DQ, or HBQ Bible question requests and track your administrator review status.
-            </p>
-            <button
-              type="button"
-              onClick={onGoToSignIn}
-              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-semibold text-sm shadow-md transition-colors"
-            >
-              Sign In Now
-            </button>
-          </div>
-        ) : (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 dark:border-slate-800 pb-4">
@@ -892,7 +868,6 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
               )}
             </div>
           </div>
-        )
       )}
     </div>
   );

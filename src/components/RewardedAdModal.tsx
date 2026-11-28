@@ -21,11 +21,6 @@ import {
   AD_UNAVAILABLE_MESSAGE,
   loadAndShowRewardedAd,
 } from '../services/admobService.ts';
-import { auth } from '../firebase.ts';
-import {
-  saveBookDownloadToFirestore,
-  saveBookUnlockToFirestore,
-} from '../services/firestoreBookRecords.ts';
 
 interface RewardedAdModalProps {
   book: BibleBook | null;
@@ -112,19 +107,6 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
         dq_questions: dqList,
         hbq_questions: hbqList,
       });
-
-      const firebaseUid = auth.currentUser?.uid;
-      if (firebaseUid && auth.currentUser?.emailVerified) {
-        await saveBookDownloadToFirestore({
-          uid: firebaseUid,
-          bookId: book.book_id,
-          contentVersion: data.content_version,
-          fileChecksum: data.file_checksum,
-          isFreeBook: book.is_free,
-        }).catch(() => {
-          // Offline or temporary Firestore sync delay does not discard saved IndexedDB bundle
-        });
-      }
 
       setDownloadProgress(100);
       setStep('completed');
@@ -224,22 +206,6 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
 
       markLocalUnlocked(book.book_id);
 
-      const firebaseUid = auth.currentUser?.uid;
-      if (firebaseUid && auth.currentUser?.emailVerified) {
-        await saveBookUnlockToFirestore({
-          uid: firebaseUid,
-          bookId: book.book_id,
-          unlockMethod: 'admob_rewarded',
-          rewardVerificationId: session.challenge_id,
-          adUnitId: session.ad_unit_id || adSettings.rewarded_ad_unit_id,
-          rewardItem: adResult.rewardItem?.type || 'book_unlock',
-          rewardAmount: adResult.rewardItem?.amount ?? 1,
-          ssvVerified: Boolean(verifyRes.ssv_verified),
-        }).catch(() => {
-          // Local & server unlock already persisted
-        });
-      }
-
       await downloadBookContent();
     } catch (err) {
       setErrorMessage(
@@ -289,7 +255,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
                 )}
                 <p>
                   {isFreeOrUnlocked
-                    ? 'This book is unlocked on your account. Download it once for full offline reading.'
+                    ? 'This book is unlocked on this device. Download it once for full offline reading.'
                     : requiresRewardedAd
                     ? 'Watch a short advertisement to unlock this book for offline reading.'
                     : 'Advertisement unlocking is currently disabled by administrator settings. Tap Download Offline to save this book.'}

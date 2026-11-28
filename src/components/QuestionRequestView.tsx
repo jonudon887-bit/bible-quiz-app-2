@@ -1,28 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, LogIn, Send, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Send, XCircle } from 'lucide-react';
 import type {
   BibleBook,
   QuestionCategory,
   QuestionRequest,
-  UserAccount,
 } from '../types.ts';
 import { apiRequest } from '../utils/api.ts';
+import { fsSaveQuestionRequest } from '../services/firestoreCmsSync.ts';
 
 interface QuestionRequestViewProps {
-  user: UserAccount | null;
   books: BibleBook[];
   initialBookId?: string;
   initialCategory?: QuestionCategory;
-  onGoToSignIn: () => void;
 }
 
 export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
-  user,
   books,
   initialBookId,
   initialCategory,
-  onGoToSignIn,
 }) => {
+  const [userName, setUserName] = useState('');
   const [bookId, setBookId] = useState(initialBookId || 'genesis');
   const [category, setCategory] = useState<QuestionCategory>(initialCategory || 'VIQ');
   const [chapterRef, setChapterRef] = useState('');
@@ -36,7 +33,6 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
   const bookMap = new Map(books.map((b) => [b.book_id, b]));
 
   const loadMine = async () => {
-    if (!user) return;
     try {
       const data = await apiRequest<{ requests: QuestionRequest[] }>('/api/requests/mine');
       setMyRequests(data.requests);
@@ -46,9 +42,8 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
   };
 
   useEffect(() => {
-    loadMine();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.user_id]);
+    void loadMine();
+  }, []);
 
   useEffect(() => {
     if (initialBookId) setBookId(initialBookId);
@@ -78,12 +73,16 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
       const res = await apiRequest<{ request: QuestionRequest; message: string }>('/api/requests', {
         method: 'POST',
         body: JSON.stringify({
+          user_name: userName.trim() || undefined,
           book_id: bookId,
           category,
           chapter_ref: trimmedRef,
           question_text: questionText,
           answer_text: answerText,
         }),
+      });
+      await fsSaveQuestionRequest(res.request).catch(() => {
+        // non-fatal if offline; backend has stored it
       });
       setMessage(res.message);
       setQuestionText('');
@@ -96,30 +95,6 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
       setSubmitting(false);
     }
   };
-
-  if (!user) {
-    return (
-      <div className="max-w-xl mx-auto py-12 px-6 bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl text-center space-y-4">
-        <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
-          <LogIn className="w-6 h-6" />
-        </div>
-        <h1 className="text-xl font-bold text-stone-900 dark:text-slate-100">
-          Sign In Required to Submit Question Requests
-        </h1>
-        <p className="text-sm text-stone-600 dark:text-slate-300">
-          Only signed-in users can submit new VIQ, DQ, or HBQ Bible questions. All submitted requests are reviewed by an administrator before publication.
-        </p>
-        <button
-          type="button"
-          onClick={onGoToSignIn}
-          className="min-h-[44px] px-6 py-2.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold inline-flex items-center gap-2"
-        >
-          <LogIn className="w-4 h-4" />
-          <span>Sign In / Create Account</span>
-        </button>
-      </div>
-    );
-  }
 
   const isRefMandatory = category === 'VIQ' || category === 'DQ';
 
@@ -139,6 +114,19 @@ export const QuestionRequestView: React.FC<QuestionRequestViewProps> = ({
           onSubmit={handleSubmit}
           className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-6 space-y-5"
         >
+          <label className="block space-y-1.5">
+            <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
+              Your Name (Optional)
+            </span>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              placeholder="e.g., Ramesh / Church Youth Group"
+              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm text-stone-900 dark:text-slate-100"
+            />
+          </label>
+
           <div className="space-y-1.5">
             <span className="text-xs font-medium text-stone-700 dark:text-slate-300">
               Question Category (Strictly Separated)
