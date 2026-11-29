@@ -25,6 +25,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -89,6 +90,71 @@ interface AdminDashboardProps {
   onDataChanged: () => void;
 }
 
+const ADMIN_SESSION_KEY = 'nbq_admin_upload_session_v1';
+const VALID_ADMIN_MODULES: AdminModule[] = [
+  'overview',
+  'questions',
+  'requests',
+  'books',
+  'illustrations',
+  'import_export',
+  'backup',
+  'ads',
+  'downloads',
+  'ai_providers',
+  'logs',
+  'settings',
+];
+
+interface AdminUploadSession {
+  module: AdminModule;
+  formBookId: string;
+  formCategory: QuestionCategory;
+  qFilterBook: string;
+  qFilterCat: 'ALL' | QuestionCategory;
+}
+
+function loadAdminSession(): AdminUploadSession {
+  const defaults: AdminUploadSession = {
+    module: 'overview',
+    formBookId: 'genesis',
+    formCategory: 'VIQ',
+    qFilterBook: 'ALL',
+    qFilterCat: 'ALL',
+  };
+  try {
+    const raw = localStorage.getItem(ADMIN_SESSION_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<AdminUploadSession>;
+    const mod =
+      parsed.module && VALID_ADMIN_MODULES.includes(parsed.module)
+        ? parsed.module
+        : defaults.module;
+    const formCategory: QuestionCategory =
+      parsed.formCategory === 'DQ' || parsed.formCategory === 'HBQ' || parsed.formCategory === 'VIQ'
+        ? parsed.formCategory
+        : defaults.formCategory;
+    const qFilterCat: 'ALL' | QuestionCategory =
+      parsed.qFilterCat === 'ALL' ||
+      parsed.qFilterCat === 'VIQ' ||
+      parsed.qFilterCat === 'DQ' ||
+      parsed.qFilterCat === 'HBQ'
+        ? parsed.qFilterCat
+        : defaults.qFilterCat;
+    const formBookId =
+      typeof parsed.formBookId === 'string' && parsed.formBookId.trim()
+        ? parsed.formBookId.trim()
+        : defaults.formBookId;
+    const qFilterBook =
+      typeof parsed.qFilterBook === 'string' && parsed.qFilterBook.trim()
+        ? parsed.qFilterBook.trim()
+        : defaults.qFilterBook;
+    return { module: mod, formBookId, formCategory, qFilterBook, qFilterCat };
+  } catch {
+    return defaults;
+  }
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   books,
   illustrations,
@@ -96,7 +162,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   appSettings: initialAppSettings,
   onDataChanged,
 }) => {
-  const [module, setModule] = useState<AdminModule>('overview');
+  const initialSession = useMemo(() => loadAdminSession(), []);
+  const getDefaultRefForBook = (bookId: string): string => {
+    if (!bookId || bookId === 'whole_bible') return '';
+    const found = books.find((b) => b.book_id === bookId);
+    return found ? `${found.nepali_name} ` : '';
+  };
+
+  const [module, setModule] = useState<AdminModule>(initialSession.module);
   const [statusBanner, setStatusBanner] = useState('');
   const [errorBanner, setErrorBanner] = useState('');
 
@@ -118,21 +191,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [qLoading, setQLoading] = useState(false);
   const [qSaving, setQSaving] = useState(false);
-  const [qFilterBook, setQFilterBook] = useState('ALL');
-  const [qFilterCat, setQFilterCat] = useState<'ALL' | QuestionCategory>('ALL');
-  const [qFilterStatus, setQFilterStatus] = useState<'ALL' | PublicationStatus>('ALL');
+  const [qFilterBook, setQFilterBook] = useState(initialSession.qFilterBook);
+  const [qFilterCat, setQFilterCat] = useState<'ALL' | QuestionCategory>(initialSession.qFilterCat);
   const [qSearch, setQSearch] = useState('');
   const [selectedQIds, setSelectedQIds] = useState<Set<string>>(new Set());
 
   // Add / Edit Question Form
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formBookId, setFormBookId] = useState('genesis');
-  const [formCategory, setFormCategory] = useState<QuestionCategory>('VIQ');
+  const [formBookId, setFormBookId] = useState(initialSession.formBookId);
+  const [formCategory, setFormCategory] = useState<QuestionCategory>(initialSession.formCategory);
   const [formNumber, setFormNumber] = useState(1);
-  const [formChapterRef, setFormChapterRef] = useState('');
+  const [formChapterRef, setFormChapterRef] = useState(() =>
+    getDefaultRefForBook(initialSession.formBookId)
+  );
   const [formQuestionText, setFormQuestionText] = useState('');
   const [formAnswerText, setFormAnswerText] = useState('');
-  const [formStatus, setFormStatus] = useState<PublicationStatus>('Published');
+  const [fontSaving, setFontSaving] = useState(false);
 
   // Books & Downloads search filters
   const [bookSearch, setBookSearch] = useState('');
@@ -197,6 +271,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Persist active Admin upload session (module, book, category) across refreshes / back navigation
+  useEffect(() => {
+    try {
+      const sessionPayload: AdminUploadSession = {
+        module,
+        formBookId,
+        formCategory,
+        qFilterBook,
+        qFilterCat,
+      };
+      localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(sessionPayload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [module, formBookId, formCategory, qFilterBook, qFilterCat]);
+
   const bookMap = useMemo(() => new Map(books.map((b) => [b.book_id, b])), [books]);
 
   const filteredBooksList = useMemo(() => {
@@ -249,20 +339,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const loadQuestions = async (overrides?: {
     bookId?: string;
     category?: 'ALL' | QuestionCategory;
-    status?: 'ALL' | PublicationStatus;
     search?: string;
   }) => {
     setQLoading(true);
     try {
       const bookVal = overrides?.bookId ?? qFilterBook;
       const catVal = overrides?.category ?? qFilterCat;
-      const statusVal = overrides?.status ?? qFilterStatus;
       const searchVal = overrides?.search ?? qSearch;
 
       const params = new URLSearchParams();
       params.set('category', catVal);
       if (bookVal !== 'ALL') params.set('bookId', bookVal);
-      if (statusVal !== 'ALL') params.set('status', statusVal);
       if (searchVal.trim()) params.set('search', searchVal.trim());
 
       const data = await apiRequest<{ questions: QuizQuestion[] }>(
@@ -465,7 +552,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (module === 'questions') void loadQuestions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qFilterBook, qFilterCat, qFilterStatus, qSearch]);
+  }, [qFilterBook, qFilterCat, qSearch]);
 
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -473,6 +560,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setQSaving(true);
     try {
       let savedQuestion: QuizQuestion;
+      let updatedQuestions: QuizQuestion[] = [];
       let updatedBooks: BibleBook[] = [];
       let totalQuestions: number | undefined;
       const wasEditing = Boolean(editingId);
@@ -480,6 +568,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (editingId) {
         const res = await apiRequest<{
           question: QuizQuestion;
+          updatedQuestions?: QuizQuestion[];
           updatedBooks?: BibleBook[];
           total_questions?: number;
         }>(`/api/admin/questions/${editingId}`, {
@@ -487,19 +576,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           body: JSON.stringify({
             book_id: formBookId,
             category: formCategory,
-            question_number: Number(formNumber),
             chapter_ref: formChapterRef,
             question_text: formQuestionText,
             answer_text: formAnswerText,
-            publication_status: formStatus,
+            publication_status: 'Published',
           }),
         });
         savedQuestion = res.question;
+        updatedQuestions = res.updatedQuestions || [];
         updatedBooks = res.updatedBooks || [];
         totalQuestions = res.total_questions;
       } else {
         const res = await apiRequest<{
           question: QuizQuestion;
+          updatedQuestions?: QuizQuestion[];
           updatedBooks?: BibleBook[];
           total_questions?: number;
         }>('/api/admin/questions', {
@@ -507,20 +597,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           body: JSON.stringify({
             book_id: formBookId,
             category: formCategory,
-            question_number: Number(formNumber),
             chapter_ref: formChapterRef,
             question_text: formQuestionText,
             answer_text: formAnswerText,
-            publication_status: formStatus,
+            publication_status: 'Published',
           }),
         });
         savedQuestion = res.question;
+        updatedQuestions = res.updatedQuestions || [];
         updatedBooks = res.updatedBooks || [];
         totalQuestions = res.total_questions;
       }
 
-      // Persist immediately to Firebase Cloud Firestore
-      await fsSaveQuestion(savedQuestion, updatedBooks, totalQuestions);
+      // Persist immediately to Firebase Cloud Firestore (including any auto-renumbered sibling questions)
+      if (updatedQuestions.length > 0) {
+        await fsBulkUpdateQuestions(updatedQuestions, updatedBooks);
+      } else {
+        await fsSaveQuestion(savedQuestion, updatedBooks, totalQuestions);
+      }
       setCloudStatus('connected');
       setLastCloudSyncAt(new Date().toLocaleTimeString());
 
@@ -533,24 +627,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         qFilterBook !== 'ALL' && qFilterBook !== savedQuestion.book_id
           ? savedQuestion.book_id
           : qFilterBook;
-      const nextStatus =
-        qFilterStatus !== 'ALL' && qFilterStatus !== savedQuestion.publication_status
-          ? 'ALL'
-          : qFilterStatus;
 
       setQFilterCat(nextCat);
       setQFilterBook(nextBook);
-      setQFilterStatus(nextStatus);
 
       setEditingId(null);
       setFormQuestionText('');
       setFormAnswerText('');
-      setFormChapterRef('');
+      setFormChapterRef(getDefaultRefForBook(savedQuestion.book_id));
       await Promise.all([
         loadQuestions({
           bookId: nextBook,
           category: nextCat,
-          status: nextStatus,
           search: qSearch,
         }),
         loadOverview(),
@@ -562,8 +650,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       notify(
         wasEditing
-          ? `Question #${savedQuestion.question_number} updated & synced to Firebase Cloud DB.`
-          : `New ${savedQuestion.category} question #${savedQuestion.question_number} saved & synced to Firebase Cloud DB.`
+          ? `Question #${savedQuestion.question_number} updated & auto-ordered in Cloud DB.`
+          : `New ${savedQuestion.category} question #${savedQuestion.question_number} saved & auto-ordered in Cloud DB.`
       );
     } catch (err) {
       notifyErr(err);
@@ -577,10 +665,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setFormBookId(q.book_id);
     setFormCategory(q.category);
     setFormNumber(q.question_number);
-    setFormChapterRef(q.chapter_ref || '');
+    setFormChapterRef(q.chapter_ref || getDefaultRefForBook(q.book_id));
     setFormQuestionText(q.question_text);
     setFormAnswerText(q.answer_text);
-    setFormStatus(q.publication_status);
     setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 40);
@@ -590,6 +677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const res = await apiRequest<{
       ok: boolean;
       deleted_ids: string[];
+      updatedQuestions?: QuizQuestion[];
       updatedBooks?: BibleBook[];
       total_questions?: number;
     }>(`/api/admin/questions/${q.question_id}`, { method: 'DELETE' });
@@ -599,17 +687,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       res.updatedBooks || [],
       res.total_questions
     );
+    if (res.updatedQuestions && res.updatedQuestions.length > 0) {
+      await fsBulkUpdateQuestions(res.updatedQuestions, []);
+    }
     setCloudStatus('connected');
     setLastCloudSyncAt(new Date().toLocaleTimeString());
     if (editingId === q.question_id) {
       setEditingId(null);
       setFormQuestionText('');
       setFormAnswerText('');
-      setFormChapterRef('');
+      setFormChapterRef(getDefaultRefForBook(formBookId));
     }
     await Promise.all([loadQuestions(), loadOverview()]);
     onDataChanged();
-    notify(`Question #${q.question_number} deleted from Bible & Cloud DB.`);
+    notify(`Question #${q.question_number} deleted & remaining questions reordered in Cloud DB.`);
   };
 
   const requestDeleteQuestion = (q: QuizQuestion) => {
@@ -633,6 +724,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ok: boolean;
         deleted_count: number;
         deleted_ids: string[];
+        updatedQuestions?: QuizQuestion[];
         updatedBooks?: BibleBook[];
         total_questions?: number;
       }>('/api/admin/questions/bulk-delete', {
@@ -644,11 +736,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         res.updatedBooks || [],
         res.total_questions
       );
+      if (res.updatedQuestions && res.updatedQuestions.length > 0) {
+        await fsBulkUpdateQuestions(res.updatedQuestions, []);
+      }
       setCloudStatus('connected');
       setLastCloudSyncAt(new Date().toLocaleTimeString());
       await Promise.all([loadQuestions(), loadOverview()]);
       onDataChanged();
-      notify(`Deleted ${res.deleted_count} selected questions from Bible & Cloud DB.`);
+      notify(`Deleted ${res.deleted_count} selected questions & reordered Cloud DB.`);
     } else {
       const res = await apiRequest<{
         ok: boolean;
@@ -692,7 +787,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const requestDeleteAllQuestions = (scope: 'filtered' | 'all_bible') => {
     const targetBook = scope === 'all_bible' ? 'ALL' : qFilterBook;
     const targetCat = scope === 'all_bible' ? 'ALL' : qFilterCat;
-    const targetStatus = scope === 'all_bible' ? 'ALL' : qFilterStatus;
     const totalCount =
       scope === 'all_bible'
         ? overviewStats.total_questions ?? questions.length
@@ -713,7 +807,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       message:
         scope === 'all_bible'
           ? `This will permanently delete all ${totalCount} questions across the entire Bible (VIQ, DQ, and HBQ) from Firebase Cloud DB and the app. Your 66 Bible books and chapters remain intact so you can add or edit fresh questions right after.`
-          : `This will permanently delete all ${questions.length} matching questions (${bookLabel}, Category: ${targetCat}, Status: ${targetStatus}) from Firebase Cloud DB and the app.`,
+          : `This will permanently delete all ${questions.length} matching questions (${bookLabel}, Category: ${targetCat}) from Firebase Cloud DB and the app.`,
       confirmLabel:
         scope === 'all_bible' ? 'Yes, Delete Entire Bible Quiz' : 'Delete Matching Questions',
       danger: true,
@@ -722,6 +816,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ok: boolean;
           deleted_count: number;
           deleted_ids: string[];
+          updatedQuestions?: QuizQuestion[];
           updatedBooks?: BibleBook[];
           total_questions?: number;
         }>('/api/admin/questions/delete-all', {
@@ -729,7 +824,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           body: JSON.stringify({
             book_id: targetBook,
             category: targetCat,
-            status: targetStatus,
+            status: 'ALL',
           }),
         });
         await fsDeleteQuestions(
@@ -737,6 +832,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           res.updatedBooks || [],
           res.total_questions
         );
+        if (res.updatedQuestions && res.updatedQuestions.length > 0) {
+          await fsBulkUpdateQuestions(res.updatedQuestions, []);
+        }
         setCloudStatus('connected');
         setLastCloudSyncAt(new Date().toLocaleTimeString());
         setEditingId(null);
@@ -766,6 +864,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await apiRequest<{
         request: QuestionRequest;
         publishedQuestion?: QuizQuestion;
+        updatedQuestions?: QuizQuestion[];
         updatedBooks?: BibleBook[];
       }>(`/api/admin/requests/${reqItem.request_id}/review`, {
         method: 'POST',
@@ -775,8 +874,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }),
       });
       await fsSaveQuestionRequest(res.request);
-      if (action === 'approve' && res.publishedQuestion) {
-        await fsSaveQuestion(res.publishedQuestion, res.updatedBooks || []);
+      if (action === 'approve') {
+        if (res.updatedQuestions && res.updatedQuestions.length > 0) {
+          await fsBulkUpdateQuestions(res.updatedQuestions, res.updatedBooks || []);
+        } else if (res.publishedQuestion) {
+          await fsSaveQuestion(res.publishedQuestion, res.updatedBooks || []);
+        }
       }
       setCloudStatus('connected');
       setLastCloudSyncAt(new Date().toLocaleTimeString());
@@ -955,17 +1058,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleSaveAppSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleApplyGlobalFontSize = async (targetSize?: number) => {
+    if (fontSaving) return;
+    const clamped = Math.min(
+      35,
+      Math.max(14, Math.round(Number(targetSize ?? appForm.global_font_size ?? 18)))
+    );
+    const nextForm: AppSettings = { ...appForm, global_font_size: clamped };
+    setAppForm(nextForm);
+    setFontSaving(true);
     try {
       const res = await apiRequest<{ appSettings: AppSettings }>('/api/admin/settings/app', {
         method: 'PUT',
-        body: JSON.stringify(appForm),
+        body: JSON.stringify({ global_font_size: clamped }),
       });
       await fsSaveAppSettings(res.appSettings);
       setCloudStatus('connected');
       setLastCloudSyncAt(new Date().toLocaleTimeString());
-      notify('Application settings & policies updated in Cloud DB.');
+      notify(`Global app font size set to ${clamped}px for all users.`);
+      onDataChanged();
+    } catch (err) {
+      notifyErr(err);
+    } finally {
+      setFontSaving(false);
+    }
+  };
+
+  const handleSaveAppSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const clampedFont = Math.min(
+        35,
+        Math.max(14, Math.round(Number(appForm.global_font_size ?? 18)))
+      );
+      const res = await apiRequest<{ appSettings: AppSettings }>('/api/admin/settings/app', {
+        method: 'PUT',
+        body: JSON.stringify({ ...appForm, global_font_size: clampedFont }),
+      });
+      await fsSaveAppSettings(res.appSettings);
+      setCloudStatus('connected');
+      setLastCloudSyncAt(new Date().toLocaleTimeString());
+      notify('Application settings & font size synced to Cloud DB for all users.');
       onDataChanged();
     } catch (err) {
       notifyErr(err);
@@ -1054,6 +1187,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Push Local → Cloud</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Global App Font Size Bar (14px - 35px, Applies to All Users) */}
+      <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+            <Type className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-stone-900 dark:text-slate-100">
+              Global App Font Size (14px – 35px)
+            </div>
+            <div className="text-[11px] text-stone-500 dark:text-slate-400">
+              Changing this updates the app text size for all users.
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setAppForm((p) => ({
+                ...p,
+                global_font_size: Math.max(14, (p.global_font_size ?? 18) - 1),
+              }))
+            }
+            className="min-h-[36px] min-w-[36px] rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-bold hover:bg-stone-50 dark:hover:bg-slate-800"
+            aria-label="Decrease global font size"
+          >
+            A-
+          </button>
+          <input
+            type="range"
+            min={14}
+            max={35}
+            step={1}
+            value={appForm.global_font_size ?? 18}
+            onChange={(e) =>
+              setAppForm((p) => ({ ...p, global_font_size: Number(e.target.value) }))
+            }
+            className="w-28 sm:w-40 accent-amber-700"
+            aria-label="Global app font size slider"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              setAppForm((p) => ({
+                ...p,
+                global_font_size: Math.min(35, (p.global_font_size ?? 18) + 1),
+              }))
+            }
+            className="min-h-[36px] min-w-[36px] rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-bold hover:bg-stone-50 dark:hover:bg-slate-800"
+            aria-label="Increase global font size"
+          >
+            A+
+          </button>
+          <span className="text-xs font-mono-tabular font-bold text-stone-800 dark:text-slate-200 w-10 text-center">
+            {appForm.global_font_size ?? 18}px
+          </span>
+          <button
+            type="button"
+            disabled={fontSaving}
+            onClick={() => void handleApplyGlobalFontSize()}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold disabled:opacity-60"
+          >
+            {fontSaving ? 'Applying...' : 'Apply to All'}
           </button>
         </div>
       </div>
@@ -1228,6 +1430,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setFormCategory(cat);
                           if (cat !== 'HBQ' && formBookId === 'whole_bible') {
                             setFormBookId('genesis');
+                            setFormChapterRef(getDefaultRefForBook('genesis'));
                           }
                         }
                       }}
@@ -1280,7 +1483,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setEditingId(null);
                         setFormQuestionText('');
                         setFormAnswerText('');
-                        setFormChapterRef('');
+                        setFormChapterRef(getDefaultRefForBook(formBookId));
                       }}
                       className="min-h-[36px] px-3 py-1 rounded-lg border border-stone-200 dark:border-slate-700 text-xs font-medium text-stone-700 dark:text-slate-200 hover:bg-stone-50 dark:hover:bg-slate-800"
                     >
@@ -1289,14 +1492,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <label className="space-y-1">
                     <span className="text-[11px] font-medium text-stone-500 dark:text-slate-400">
                       Bible Book
                     </span>
                     <select
                       value={formBookId}
-                      onChange={(e) => setFormBookId(e.target.value)}
+                      onChange={(e) => {
+                        const nextBookId = e.target.value;
+                        setFormBookId(nextBookId);
+                        if (!editingId) {
+                          setFormChapterRef(getDefaultRefForBook(nextBookId));
+                        }
+                      }}
                       className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
                     >
                       {formCategory === 'HBQ' && (
@@ -1323,6 +1532,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setFormCategory(nextCat);
                         if (nextCat !== 'HBQ' && formBookId === 'whole_bible') {
                           setFormBookId('genesis');
+                          if (!editingId) {
+                            setFormChapterRef(getDefaultRefForBook('genesis'));
+                          }
                         }
                       }}
                       className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
@@ -1332,47 +1544,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <option value="HBQ">HBQ (Whole Bible Question)</option>
                     </select>
                   </label>
-
-                  <label className="space-y-1">
-                    <span className="text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                      Question #
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={formNumber}
-                      onChange={(e) => setFormNumber(Number(e.target.value))}
-                      placeholder="Question #"
-                      className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs tabular-nums"
-                    />
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="text-[11px] font-medium text-stone-500 dark:text-slate-400">
-                      Status
-                    </span>
-                    <select
-                      value={formStatus}
-                      onChange={(e) => setFormStatus(e.target.value as PublicationStatus)}
-                      className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
-                    >
-                      <option value="Published">Published (Visible to All)</option>
-                      <option value="Draft">Draft (Admin Only)</option>
-                    </select>
-                  </label>
                 </div>
 
-                <input
-                  type="text"
-                  value={formChapterRef}
-                  onChange={(e) => setFormChapterRef(e.target.value)}
-                  placeholder={
-                    formCategory === 'HBQ'
-                      ? 'Optional Scripture Reference for HBQ (e.g., उत्पत्ति ३:१५)'
-                      : 'Scripture Reference (e.g., उत्पत्ति १:१)'
-                  }
-                  className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
-                />
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    value={formChapterRef}
+                    onChange={(e) => setFormChapterRef(e.target.value)}
+                    placeholder={
+                      formCategory === 'HBQ'
+                        ? 'Optional Scripture Reference for HBQ (e.g., उत्पत्ति ३:१५)'
+                        : 'Scripture Reference (e.g., परिचय or उत्पत्ति १:१)'
+                    }
+                    className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
+                  />
+                  <p className="text-[11px] text-stone-500 dark:text-slate-400 font-nepali">
+                    Question number is auto-arranged by Scripture Reference (परिचय first, then १:१, १:२, १:३...).
+                  </p>
+                </div>
 
                 <textarea
                   required
@@ -1380,7 +1569,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={formQuestionText}
                   onChange={(e) => setFormQuestionText(e.target.value)}
                   placeholder="Nepali Question..."
-                  className="w-full px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-nepali"
+                  className="w-full px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 font-nepali"
+                  style={{ fontSize: `${appForm.global_font_size ?? 18}px` }}
                 />
                 <textarea
                   required
@@ -1388,7 +1578,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={formAnswerText}
                   onChange={(e) => setFormAnswerText(e.target.value)}
                   placeholder="Nepali Answer..."
-                  className="w-full px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-sm font-nepali"
+                  className="w-full px-3 py-2 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 font-nepali"
+                  style={{ fontSize: `${appForm.global_font_size ?? 18}px` }}
                 />
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1409,13 +1600,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </form>
 
-              {/* Filter, Select All, & Delete Controls Bar */}
+              {/* Filter, Search, Select All, & Delete Controls Bar */}
               <div className="bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <select
                     value={qFilterBook}
                     onChange={(e) => setQFilterBook(e.target.value)}
-                    className="min-h-[40px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
+                    className="sm:col-span-5 min-h-[40px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
                   >
                     <option value="ALL">All 66 Books + Whole Bible</option>
                     <option value="whole_bible">0. Whole Bible (HBQ)</option>
@@ -1425,24 +1616,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={qFilterStatus}
-                    onChange={(e) => setQFilterStatus(e.target.value as 'ALL' | PublicationStatus)}
-                    className="min-h-[40px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
-                  >
-                    <option value="ALL">All Statuses</option>
-                    <option value="Published">Published Only</option>
-                    <option value="Draft">Drafts Only</option>
-                  </select>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={qSearch}
-                      onChange={(e) => setQSearch(e.target.value)}
-                      placeholder="Search Nepali / verse..."
-                      className="w-full min-h-[40px] pl-8 pr-3 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
-                    />
+                  <div className="sm:col-span-7 flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={qSearch}
+                        onChange={(e) => setQSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void loadQuestions();
+                          }
+                        }}
+                        placeholder="Search Q# (e.g. 5, ५), Nepali text, or verse..."
+                        className="w-full min-h-[40px] pl-8 pr-8 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
+                      />
+                      {qSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setQSearch('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 dark:hover:text-slate-200"
+                          aria-label="Clear search"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadQuestions()}
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      <span>Search</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1467,35 +1675,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
 
                     {selectedQIds.size > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleBulkAction('Publish')}
-                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-medium"
-                        >
-                          Publish ({selectedQIds.size})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleBulkAction('Draft')}
-                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-stone-700 text-white text-xs font-medium"
-                        >
-                          Set Draft ({selectedQIds.size})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleBulkAction('delete')}
-                          className="min-h-[38px] px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium inline-flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete Selected ({selectedQIds.size})</span>
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        onClick={() => handleBulkAction('delete')}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Selected ({selectedQIds.size})</span>
+                      </button>
                     )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {(qFilterBook !== 'ALL' || qFilterCat !== 'ALL' || qFilterStatus !== 'ALL') &&
+                    {(qFilterBook !== 'ALL' || qFilterCat !== 'ALL') &&
                       questions.length > 0 && (
                         <button
                           type="button"
@@ -1577,21 +1769,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {q.category} #{q.question_number}
                               </span>
                               {q.chapter_ref && <span>· {q.chapter_ref}</span>}
-                              <span>·</span>
-                              <span
-                                className={
-                                  q.publication_status === 'Published'
-                                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                                    : 'text-amber-700 dark:text-amber-400 font-semibold'
-                                }
-                              >
-                                {q.publication_status}
-                              </span>
                             </div>
-                            <p className="font-nepali text-sm font-semibold text-stone-900 dark:text-slate-100 break-words">
+                            <p
+                              className="font-nepali font-semibold text-stone-900 dark:text-slate-100 break-words"
+                              style={{ fontSize: `${appForm.global_font_size ?? 18}px` }}
+                            >
                               {q.question_text}
                             </p>
-                            <p className="font-nepali text-xs text-stone-600 dark:text-slate-300 break-words">
+                            <p
+                              className="font-nepali text-stone-600 dark:text-slate-300 break-words"
+                              style={{ fontSize: `${Math.max(14, (appForm.global_font_size ?? 18) - 2)}px` }}
+                            >
                               {q.answer_text}
                             </p>
                           </div>
@@ -1668,10 +1856,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {req.status}
                           </span>
                         </div>
-                        <p className="font-nepali text-sm font-semibold text-stone-900 dark:text-slate-100">
+                        <p
+                          className="font-nepali font-semibold text-stone-900 dark:text-slate-100"
+                          style={{ fontSize: `${appForm.global_font_size ?? 18}px` }}
+                        >
                           {req.question_text}
                         </p>
-                        <p className="font-nepali text-xs text-stone-600 dark:text-slate-300">
+                        <p
+                          className="font-nepali text-stone-600 dark:text-slate-300"
+                          style={{ fontSize: `${Math.max(14, (appForm.global_font_size ?? 18) - 2)}px` }}
+                        >
                           {req.answer_text}
                         </p>
                         {req.status === 'Pending' && (
@@ -2812,6 +3006,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {appForm.admin_dashboard_enabled ? 'ON' : 'OFF'}
                     </span>
                   </label>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-bold text-stone-900 dark:text-slate-100">
+                      Global App Font Size (All Users)
+                    </div>
+                    <p className="text-xs text-stone-500 dark:text-slate-400 mt-0.5">
+                      Control the font size across the app from 14px up to 35px. Saving syncs to every user automatically.
+                    </p>
+                  </div>
+                  <span className="text-sm font-mono-tabular font-bold text-amber-800 dark:text-amber-300 shrink-0">
+                    {appForm.global_font_size ?? 18}px
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAppForm((p) => ({
+                        ...p,
+                        global_font_size: Math.max(14, (p.global_font_size ?? 18) - 1),
+                      }))
+                    }
+                    className="min-h-[38px] min-w-[38px] rounded-lg border border-stone-300 dark:border-slate-700 text-xs font-bold hover:bg-stone-100 dark:hover:bg-slate-800"
+                  >
+                    A-
+                  </button>
+                  <input
+                    type="range"
+                    min={14}
+                    max={35}
+                    step={1}
+                    value={appForm.global_font_size ?? 18}
+                    onChange={(e) =>
+                      setAppForm((p) => ({ ...p, global_font_size: Number(e.target.value) }))
+                    }
+                    className="flex-1 accent-amber-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAppForm((p) => ({
+                        ...p,
+                        global_font_size: Math.min(35, (p.global_font_size ?? 18) + 1),
+                      }))
+                    }
+                    className="min-h-[38px] min-w-[38px] rounded-lg border border-stone-300 dark:border-slate-700 text-xs font-bold hover:bg-stone-100 dark:hover:bg-slate-800"
+                  >
+                    A+
+                  </button>
+                </div>
+                <div
+                  className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 font-nepali text-stone-800 dark:text-slate-200"
+                  style={{ fontSize: `${appForm.global_font_size ?? 18}px` }}
+                >
+                  आदिमा परमेश्वरले आकाश र पृथ्वी सृष्टि गर्नुभयो।
                 </div>
               </div>
 

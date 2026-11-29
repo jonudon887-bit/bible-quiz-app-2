@@ -8,8 +8,8 @@
       "testament": "OT",
       "is_free": true,
       "illustration_id": "ill_genesis_creation",
-      "content_version": 8,
-      "updated_at": "2026-11-28T10:01:22.553Z"
+      "content_version": 19,
+      "updated_at": "2026-11-29T12:50:33.072Z"
     },
     {
       "book_id": "exodus",
@@ -338,8 +338,8 @@
       "testament": "OT",
       "is_free": false,
       "illustration_id": "ill_exodus_sinai",
-      "content_version": 1,
-      "updated_at": "2026-01-01T00:00:00.000Z"
+      "content_version": 6,
+      "updated_at": "2026-11-29T13:12:21.765Z"
     },
     {
       "book_id": "jonah",
@@ -729,15 +729,111 @@
   ],
   "questions": [
     {
-      "question_number": 1,
-      "question_id": "q_5335157e-a",
-      "chapter_ref": "उत्पत्ति १:१",
-      "updated_at": "2026-11-28T10:01:22.553Z",
-      "question_text": "बाइबलको सबैभन्दा सुरुको शब्द कुन हो ?",
       "book_id": "genesis",
+      "question_id": "q_02dad5c6-6",
+      "question_number": 6,
+      "answer_text": "परिभ्रमण",
+      "category": "DQ",
+      "updated_at": "2026-11-29T12:42:56.436Z",
+      "chapter_ref": "उत्पत्ति १:२",
+      "question_text": "परमेश्वरको आत्मा पानीमाथि के गर्दैरहनुहुन्थ्यो ?",
+      "created_at": "2026-11-29T12:42:56.436Z",
+      "publication_status": "Published"
+    },
+    {
+      "chapter_ref": "परिचय",
+      "updated_at": "2026-11-29T12:37:45.805Z",
+      "question_id": "q_43ea1bbb-d",
+      "answer_text": "\" हिब्रु \" भाषा \" बेरेशीय \" शब्दबाट",
+      "book_id": "genesis",
+      "category": "DQ",
+      "question_text": "उत्पत्ति १:१ अनुसार \"आदिमा\" कुन भाषाको कुन शब्दबाट अनुवाद गरिएको हो ?",
+      "created_at": "2026-11-29T12:34:33.144Z",
       "publication_status": "Published",
-      "answer_text": "आदिमा",
+      "question_number": 3
+    },
+    {
+      "answer_text": "उज्यालोलाई दिन र अँध्यारोलाई रात",
+      "updated_at": "2026-11-29T12:48:22.402Z",
+      "question_id": "q_47287fb5-a",
+      "publication_status": "Published",
+      "chapter_ref": "उत्पत्ति १: ४-५",
+      "question_number": 8,
+      "category": "DQ",
+      "book_id": "genesis",
+      "created_at": "2026-11-29T12:48:22.402Z",
+      "question_text": "परमेश्वरले उज्यालो र अध्यारोलाई अलगअलग गर्नुभएपछि परमेश्वरले उज्यालोलाई........ र अन्ध्यारोलाई ......... भन्नुभयो ।"
+    },
+    {
       "created_at": "2026-11-28T10:01:22.553Z",
+      "category": "DQ",
+      "book_id": "genesis",
+      "updated_at": "2026-11-28T10:01:22.553Z",
+      "question_number": 1,
+      "chapter_ref": "उत्पत्ति १:१",
+      "answer_text": "आदिमा",
+      "question_text": "बाइबलको सबैभन्दा सुरुको शब्द कुन हो ?",
+      "publication_status": "Published",
+      "question_id": "q_5335157e-a"
+    },
+    {
+      "book_id": "genesis",
+      "question_id": "q_7405401b-3",
+      "answer_text": "उज्यालो होस्",
+      "question_number": 7,
+      "chapter_ref": "उत्पत्ति १: ३",
+      "updated_at": "2026-11-29T12:45:48.449Z",
+      "question_text": "परमेश्वरले आकाश र पृथ्वी सृष्टि गर्नुभएपछि सर्वप्रथम के होस् भनी आज्ञा दिनुभयो ?",
+      "publication_status": "Published",
+      "category": "DQ",
+      "created_at": "2026-11-29T12:45:48.449Z"
+    },
+    {
+      "chapter_ref": "उत्पत्ति  १:१",
+      "question_number": 2,
+      "category": "DQ",
+      "publication_status": "Published",
+      "question_id": "q_990dda67-0",
+      "created_at": "2026-11-29T12:28:57.387Z",
+      "answer_text": "आकाश र पृथ्वी",
+      "book_id": "genesis",
+      "question_text": "आदिमा परमेश्वरले के के सृष्टि गर्नुभयो ?",
+      "updated_at": "2026-11-29T12:28:57.387Z"
+    },
+    {
+      "created_at": "2026-11-29T12:41:19.215Z",
+      "publication_status": "Published",
+      "category": "DQ",
+      "chapter_ref": "उत्पत्ति १:२",
+      "updated_at": "2026-11-29T12:41:19.215Z",
+      "book_id": "genesis",
+      "answer_text": "आकार बिनाको र शून्य थियो।",
+      "question_number": 4,
+      "question_id": "q_9c74838e-4",
+      "question_text": "तब पृथ्वी .......... र ......... थियो ?"
+    },
+    {
+      "created_at": "2026-11-29T12:42:00.598Z",
+      "question_number": 5,
+      "question_text": "अथवा समुद्रमाथि के थियो ?",
+      "chapter_ref": "उत्पत्ति १:२",
+      "answer_text": "अन्धकार",
+      "question_id": "q_bb5d3a02-3",
+      "updated_at": "2026-11-29T12:42:00.598Z",
+      "book_id": "genesis",
+      "category": "DQ",
+      "publication_status": "Published"
+    },
+    {
+      "question_id": "q_bd030c45-0",
+      "question_number": 9,
+      "answer_text": "दुई भाग गरोस्",
+      "chapter_ref": "उत्पत्ति १: ६",
+      "updated_at": "2026-11-29T12:50:33.072Z",
+      "publication_status": "Published",
+      "question_text": "परमेश्वरले पानीका बीचमा एक क्षेत्र होस् र त्यसले पानीलाई के गरोस् भन्नुभयो ?",
+      "book_id": "genesis",
+      "created_at": "2026-11-29T12:50:15.333Z",
       "category": "DQ"
     }
   ],
@@ -760,49 +856,49 @@
   "requests": [],
   "illustrations": [
     {
-      "category_tag": "Epistles & Revelation",
-      "title": "Scripture & Lamp",
-      "url": "/src/assets/images/bible_epistles_scroll_1794563393912.jpg",
-      "illustration_id": "ill_epistles_scroll",
       "nepali_caption": "तपाईंको वचन मेरो खुट्टाको निम्ति बत्ती र मेरो बाटोको निम्ति उज्यालो हो",
       "is_builtin": true,
+      "illustration_id": "ill_epistles_scroll",
+      "category_tag": "Epistles & Revelation",
+      "url": "/src/assets/images/bible_epistles_scroll_1794563393912.jpg",
+      "title": "Scripture & Lamp",
       "created_at": "2026-01-01T00:00:00.000Z"
     },
     {
-      "title": "Mount Sinai Covenant",
-      "illustration_id": "ill_exodus_sinai",
-      "created_at": "2026-01-01T00:00:00.000Z",
-      "is_builtin": true,
-      "nepali_caption": "सीनै पर्वतमा परमेश्वरको व्यवस्था र करार",
       "url": "/src/assets/images/bible_exodus_sinai_1794563391106.jpg",
-      "category_tag": "Law & History"
+      "category_tag": "Law & History",
+      "nepali_caption": "सीनै पर्वतमा परमेश्वरको व्यवस्था र करार",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "title": "Mount Sinai Covenant",
+      "is_builtin": true,
+      "illustration_id": "ill_exodus_sinai"
+    },
+    {
+      "title": "Dawn of Creation",
+      "illustration_id": "ill_genesis_creation",
+      "nepali_caption": "आदिमा परमेश्वरले आकाश र पृथ्वी सृष्टि गर्नुभयो (उत्पत्ति १:१)",
+      "category_tag": "Creation & Pentateuch",
+      "url": "/src/assets/images/bible_genesis_creation_1794563391321.jpg",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "is_builtin": true
     },
     {
       "is_builtin": true,
-      "created_at": "2026-01-01T00:00:00.000Z",
-      "illustration_id": "ill_genesis_creation",
-      "url": "/src/assets/images/bible_genesis_creation_1794563391321.jpg",
-      "title": "Dawn of Creation",
-      "category_tag": "Creation & Pentateuch",
-      "nepali_caption": "आदिमा परमेश्वरले आकाश र पृथ्वी सृष्टि गर्नुभयो (उत्पत्ति १:१)"
-    },
-    {
       "nepali_caption": "गालील समुद्रमा येशू ख्रीष्टको सेवा र शिक्षा",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "title": "Morning on Galilee",
       "category_tag": "Gospels & Acts",
       "url": "/src/assets/images/bible_gospels_galilee_1794563393009.jpg",
-      "title": "Morning on Galilee",
-      "is_builtin": true,
-      "created_at": "2026-01-01T00:00:00.000Z",
       "illustration_id": "ill_gospels_galilee"
     },
     {
-      "nepali_caption": "परमप्रभु मेरा गोठाला हुनुहुन्छ; मलाई केहीको खाँचो हुनेछैन (भजनसंग्रह २३:१)",
       "illustration_id": "ill_psalms_shepherd",
-      "title": "The Good Shepherd Hills",
-      "is_builtin": true,
       "created_at": "2026-01-01T00:00:00.000Z",
+      "title": "The Good Shepherd Hills",
+      "url": "/src/assets/images/bible_psalms_shepherd_1794563391946.jpg",
       "category_tag": "Poetry & Prophets",
-      "url": "/src/assets/images/bible_psalms_shepherd_1794563391946.jpg"
+      "nepali_caption": "परमप्रभु मेरा गोठाला हुनुहुन्छ; मलाई केहीको खाँचो हुनेछैन (भजनसंग्रह २३:१)",
+      "is_builtin": true
     }
   ],
   "bookmarks": [],
@@ -820,6 +916,51 @@
     }
   ],
   "activity_logs": [
+    {
+      "activity_id": "act_fa0ce6ee",
+      "admin_id": "owner",
+      "admin_email": "admin",
+      "action": "BULK_DELETE_QUESTIONS",
+      "target_id": "4 items",
+      "details": "Bulk deleted 4 questions",
+      "timestamp": "2026-11-29T13:12:21.765Z"
+    },
+    {
+      "activity_id": "act_21152519",
+      "admin_id": "owner",
+      "admin_email": "admin",
+      "action": "CREATE_QUESTION",
+      "target_id": "q_9574daad-b",
+      "details": "Added DQ #3 in Obadiah (ओबदिया १:३)",
+      "timestamp": "2026-11-29T13:12:21.749Z"
+    },
+    {
+      "activity_id": "act_96758595",
+      "admin_id": "owner",
+      "admin_email": "admin",
+      "action": "CREATE_QUESTION",
+      "target_id": "q_f51a9754-5",
+      "details": "Added DQ #2 in Obadiah (ओबदिया १:१)",
+      "timestamp": "2026-11-29T13:12:21.745Z"
+    },
+    {
+      "activity_id": "act_a4814508",
+      "admin_id": "owner",
+      "admin_email": "admin",
+      "action": "CREATE_QUESTION",
+      "target_id": "q_08cce62d-4",
+      "details": "Added DQ #1 in Obadiah (ओबदिया परिचय)",
+      "timestamp": "2026-11-29T13:12:21.740Z"
+    },
+    {
+      "activity_id": "act_6e6d4272",
+      "admin_id": "owner",
+      "admin_email": "admin",
+      "action": "CREATE_QUESTION",
+      "target_id": "q_2f7f4606-9",
+      "details": "Added DQ #1 in Obadiah (ओबदिया १:५)",
+      "timestamp": "2026-11-29T13:12:21.733Z"
+    },
     {
       "activity_id": "act_cef01a61",
       "admin_id": "owner",
@@ -932,8 +1073,7 @@
     "privacy_policy_text": "We respect your privacy. All 66 Nepali Bible books and quiz categories (VIQ, DQ, HBQ) are accessible freely without creating an account or signing in. Bookmarks, reading progress, and preferences are saved locally on your device.\n\nAdvertising & Consent (Google AdMob & UMP): On Android, this app displays non-intrusive anchored adaptive banner ads and optional user-initiated rewarded video ads via Google Mobile Ads SDK (AdMob) to support free distribution. Google AdMob may process your device Advertising ID, IP address, and ad interaction metrics under your Google User Messaging Platform (UMP) consent choices. You may review or withdraw ad personalization consent at any time from Settings -> Manage Ad Privacy & Consent. Genesis (उत्पत्ति) is always ad-free and free offline.",
     "terms_text": "This application provides Nepali Protestant Bible quiz questions and study notes across all 66 books for personal devotion, fellowship, children, and church quiz preparation. Content may be downloaded for offline personal use. Redistribution of bulk database exports without permission is prohibited. Question requests submitted by readers are reviewed by administrators prior to publication.",
     "about_text": "Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into three clearly separated study tracks: Very Important Questions (VIQ) for church quizzes, Detailed Questions (DQ) for deeper biblical story understanding, and Whole Bible Questions (HBQ) covering cross-Bible themes and general scripture knowledge.",
-    "setting_id": "app",
-    "updated_at": "2026-11-28T09:49:29.822Z"
+    "global_font_size": 18
   },
   "used_reward_tokens": [
     "rw_exodus_1794566466280_4dynb8l1",

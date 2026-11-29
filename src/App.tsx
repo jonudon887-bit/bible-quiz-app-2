@@ -94,7 +94,10 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   privacy_policy_text: '',
   terms_text: '',
   about_text: '',
+  global_font_size: 18,
 };
+
+const LAST_ADMIN_FONT_KEY = 'nbq_last_admin_font_size_v1';
 
 export default function App() {
   const [route, setRoute] = useState<AppRoute>('home');
@@ -132,10 +135,15 @@ export default function App() {
     category?: QuestionCategory;
   }>({ book: null });
 
-  // Sync theme to <html>
+  // Sync theme and global font size CSS variable to <html>
   useEffect(() => {
     document.documentElement.classList.toggle('dark', preferences.theme === 'dark');
   }, [preferences.theme]);
+
+  useEffect(() => {
+    const clamped = Math.min(35, Math.max(14, Math.round(Number(preferences.font_size) || 18)));
+    document.documentElement.style.setProperty('--app-font-size', `${clamped}px`);
+  }, [preferences.font_size]);
 
   // Monitor online/offline status
   useEffect(() => {
@@ -210,6 +218,20 @@ export default function App() {
     setIllustrations(bootRes.illustrations);
     setAdSettings(bootRes.adSettings);
     setAppSettings(bootRes.appSettings);
+    const remoteAdminFont = Number(bootRes.appSettings?.global_font_size);
+    if (Number.isFinite(remoteAdminFont) && remoteAdminFont >= 14 && remoteAdminFont <= 35) {
+      const clampedFont = Math.round(remoteAdminFont);
+      const lastApplied = localStorage.getItem(LAST_ADMIN_FONT_KEY);
+      if (lastApplied !== String(clampedFont)) {
+        localStorage.setItem(LAST_ADMIN_FONT_KEY, String(clampedFont));
+        setPreferences((prev) => {
+          if (prev.font_size === clampedFont) return prev;
+          const next = { ...prev, font_size: clampedFont };
+          savePreferences(next);
+          return next;
+        });
+      }
+    }
     if (!bootRes.appSettings.admin_dashboard_enabled) {
       setRoute((prev) => (prev === 'admin' ? 'home' : prev));
     }
@@ -564,6 +586,7 @@ export default function App() {
             history={history}
             hbqTotalCount={hbqTotalPublished}
             isOnline={isOnline}
+            fontSize={preferences.font_size}
             showHero={route === 'home'}
             onSelectBook={handleSelectBook}
             onOpenAiAssistant={() => setRoute('ai-assistant')}
@@ -603,6 +626,7 @@ export default function App() {
           <SearchView
             books={books}
             initialCategoryPref={preferences.search_category_pref}
+            fontSize={preferences.font_size}
             onSelectBook={handleSelectBook}
           />
         )}
@@ -620,6 +644,7 @@ export default function App() {
           <BookmarksView
             bookmarks={bookmarks}
             books={books}
+            fontSize={preferences.font_size}
             onSelectBook={handleSelectBook}
             onRemoveBookmark={(qId) => {
               const next = bookmarks.filter((b) => b.question_id !== qId);
@@ -652,7 +677,7 @@ export default function App() {
           route === 'privacy' ||
           route === 'terms' ||
           route === 'support') && (
-          <LegalInfoView mode={route} appSettings={appSettings} />
+          <LegalInfoView mode={route} appSettings={appSettings} fontSize={preferences.font_size} />
         )}
 
         {route === 'request-question' && (

@@ -126,6 +126,7 @@ export interface AppSettings {
   privacy_policy_text: string;
   terms_text: string;
   about_text: string;
+  global_font_size?: number;
 }
 
 export interface AiProviderStatusSnapshot {

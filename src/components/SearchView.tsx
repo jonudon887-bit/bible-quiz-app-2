@@ -6,12 +6,14 @@ import { apiRequest } from '../utils/api.ts';
 interface SearchViewProps {
   books: BibleBook[];
   initialCategoryPref: 'ALL' | QuestionCategory;
+  fontSize?: number;
   onSelectBook: (book: BibleBook) => void;
 }
 
 export const SearchView: React.FC<SearchViewProps> = ({
   books,
   initialCategoryPref,
+  fontSize = 18,
   onSelectBook,
 }) => {
   const [query, setQuery] = useState('');
@@ -218,10 +220,16 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           </button>
                         )}
                       </div>
-                      <p className="font-nepali font-medium text-stone-900 dark:text-slate-100">
+                      <p
+                        className="font-nepali font-medium text-stone-900 dark:text-slate-100"
+                        style={{ fontSize: `${fontSize}px` }}
+                      >
                         {q.question_text}
                       </p>
-                      <p className="font-nepali text-sm text-stone-600 dark:text-slate-300">
+                      <p
+                        className="font-nepali text-stone-600 dark:text-slate-300"
+                        style={{ fontSize: `${Math.max(14, fontSize - 1)}px` }}
+                      >
                         {q.answer_text}
                       </p>
                     </div>
@@ -269,10 +277,16 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           </button>
                         )}
                       </div>
-                      <p className="font-nepali font-medium text-stone-900 dark:text-slate-100">
+                      <p
+                        className="font-nepali font-medium text-stone-900 dark:text-slate-100"
+                        style={{ fontSize: `${fontSize}px` }}
+                      >
                         {q.question_text}
                       </p>
-                      <p className="font-nepali text-sm text-stone-600 dark:text-slate-300">
+                      <p
+                        className="font-nepali text-stone-600 dark:text-slate-300"
+                        style={{ fontSize: `${Math.max(14, fontSize - 1)}px` }}
+                      >
                         {q.answer_text}
                       </p>
                     </div>
@@ -323,10 +337,16 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           </button>
                         )}
                       </div>
-                      <p className="font-nepali font-medium text-stone-900 dark:text-slate-100">
+                      <p
+                        className="font-nepali font-medium text-stone-900 dark:text-slate-100"
+                        style={{ fontSize: `${fontSize}px` }}
+                      >
                         {q.question_text}
                       </p>
-                      <p className="font-nepali text-sm text-stone-600 dark:text-slate-300">
+                      <p
+                        className="font-nepali text-stone-600 dark:text-slate-300"
+                        style={{ fontSize: `${Math.max(14, fontSize - 1)}px` }}
+                      >
                         {q.answer_text}
                       </p>
                     </div>

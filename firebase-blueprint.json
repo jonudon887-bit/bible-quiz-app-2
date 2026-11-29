@@ -282,6 +282,11 @@
         "admin_dashboard_enabled": {
           "type": "boolean"
         },
+        "global_font_size": {
+          "type": "integer",
+          "minimum": 14,
+          "maximum": 35
+        },
         "initialized": {
           "type": "boolean"
         },

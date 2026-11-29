@@ -367,7 +367,7 @@ export const BookReader: React.FC<BookReaderProps> = ({
               <span className="tabular-nums w-8 text-center">{fontSize}</span>
               <button
                 type="button"
-                onClick={() => onChangeFontSize(Math.min(28, fontSize + 2))}
+                onClick={() => onChangeFontSize(Math.min(35, fontSize + 2))}
                 className="min-h-[36px] min-w-[36px] rounded-md border border-stone-200 dark:border-slate-700 hover:bg-stone-100 dark:hover:bg-slate-800 font-semibold"
                 aria-label="Increase text size"
               >

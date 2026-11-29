@@ -36,7 +36,9 @@ export function loadPreferences(): UserPreferences {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFERENCES };
-    return { ...DEFAULT_PREFERENCES, ...(JSON.parse(raw) as Partial<UserPreferences>) };
+    const parsed = { ...DEFAULT_PREFERENCES, ...(JSON.parse(raw) as Partial<UserPreferences>) };
+    parsed.font_size = Math.min(35, Math.max(14, Math.round(Number(parsed.font_size) || 18)));
+    return parsed;
   } catch {
     return { ...DEFAULT_PREFERENCES };
   }

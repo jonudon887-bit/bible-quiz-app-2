@@ -9,6 +9,7 @@ import type {
   BibleBook,
   BibleIllustration,
   BookmarkItem,
+  QuestionCategory,
   QuestionRequest,
   QuizQuestion,
   ReadingHistoryItem,
@@ -94,7 +95,78 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
     'This application provides Nepali Protestant Bible quiz questions and study notes across all 66 books for personal devotion, fellowship, children, and church quiz preparation. Content may be downloaded for offline personal use. Redistribution of bulk database exports without permission is prohibited. Question requests submitted by readers are reviewed by administrators prior to publication.',
   about_text:
     'Nepali Bible Quiz App organizes all 66 books of the Protestant Bible from Genesis (उत्पत्ति) to Revelation (प्रकाश) into three clearly separated study tracks: Very Important Questions (VIQ) for church quizzes, Detailed Questions (DQ) for deeper biblical story understanding, and Whole Bible Questions (HBQ) covering cross-Bible themes and general scripture knowledge.',
+  global_font_size: 18,
 };
+
+const NEPALI_DIGIT_MAP: Record<string, string> = {
+  '०': '0',
+  '१': '1',
+  '२': '2',
+  '३': '3',
+  '४': '4',
+  '५': '5',
+  '६': '6',
+  '७': '7',
+  '८': '8',
+  '९': '9',
+};
+
+export function nepaliDigitsToAscii(input: string): string {
+  return String(input ?? '').replace(/[०-९]/g, (ch) => NEPALI_DIGIT_MAP[ch] ?? ch);
+}
+
+export interface ScriptureSortKey {
+  tier: number; // 0 = परिचय/Intro, 1 = Chapter:Verse, 2 = Other/Empty
+  chapter: number;
+  verse: number;
+  verseEnd: number;
+}
+
+export function parseScriptureSortKey(chapterRef?: string): ScriptureSortKey {
+  const norm = nepaliDigitsToAscii(chapterRef || '').trim().toLowerCase();
+  if (!norm) {
+    return {
+      tier: 2,
+      chapter: Number.MAX_SAFE_INTEGER,
+      verse: Number.MAX_SAFE_INTEGER,
+      verseEnd: Number.MAX_SAFE_INTEGER,
+    };
+  }
+  if (norm.includes('परिचय') || /\b(intro|introduction|preface)\b/.test(norm)) {
+    return { tier: 0, chapter: 0, verse: 0, verseEnd: 0 };
+  }
+  const chapVerseMatch = norm.match(/(\d+)\s*[:：]\s*(\d+)(?:\s*[-–—]\s*(\d+))?/);
+  if (chapVerseMatch) {
+    const ch = Number(chapVerseMatch[1]) || 0;
+    const vs = Number(chapVerseMatch[2]) || 0;
+    const ve = chapVerseMatch[3] ? Number(chapVerseMatch[3]) || vs : vs;
+    return { tier: 1, chapter: ch, verse: vs, verseEnd: ve };
+  }
+  const chapOnlyMatch = norm.match(/(\d+)/);
+  if (chapOnlyMatch) {
+    const ch = Number(chapOnlyMatch[1]) || 0;
+    return { tier: 1, chapter: ch, verse: 0, verseEnd: 0 };
+  }
+  return {
+    tier: 2,
+    chapter: Number.MAX_SAFE_INTEGER,
+    verse: Number.MAX_SAFE_INTEGER,
+    verseEnd: Number.MAX_SAFE_INTEGER,
+  };
+}
+
+export function compareQuestionsByScriptureRef(a: QuizQuestion, b: QuizQuestion): number {
+  const ka = parseScriptureSortKey(a.chapter_ref);
+  const kb = parseScriptureSortKey(b.chapter_ref);
+  if (ka.tier !== kb.tier) return ka.tier - kb.tier;
+  if (ka.chapter !== kb.chapter) return ka.chapter - kb.chapter;
+  if (ka.verse !== kb.verse) return ka.verse - kb.verse;
+  if (ka.verseEnd !== kb.verseEnd) return ka.verseEnd - kb.verseEnd;
+  const createdDiff = (a.created_at || '').localeCompare(b.created_at || '');
+  if (createdDiff !== 0) return createdDiff;
+  if (a.question_number !== b.question_number) return a.question_number - b.question_number;
+  return a.question_id.localeCompare(b.question_id);
+}
 
 function createInitialState(): DatabaseState {
   return {
@@ -306,6 +378,11 @@ class BibleDatabase {
           typeof rawAppSettings.about_text === 'string' && rawAppSettings.about_text.trim()
             ? rawAppSettings.about_text
             : DEFAULT_APP_SETTINGS.about_text,
+        global_font_size:
+          typeof rawAppSettings.global_font_size === 'number' &&
+          Number.isFinite(rawAppSettings.global_font_size)
+            ? Math.min(35, Math.max(14, Math.round(rawAppSettings.global_font_size)))
+            : DEFAULT_APP_SETTINGS.global_font_size,
       };
 
       const envOverride = getEnvAdminDashboardOverride();
@@ -441,9 +518,9 @@ class BibleDatabase {
       else if (q.category === 'DQ') dq.push(q);
       else if (q.category === 'HBQ') hbq.push(q);
     }
-    viq.sort((a, b) => a.question_number - b.question_number);
-    dq.sort((a, b) => a.question_number - b.question_number);
-    hbq.sort((a, b) => a.question_number - b.question_number);
+    viq.sort((a, b) => a.question_number - b.question_number || compareQuestionsByScriptureRef(a, b));
+    dq.sort((a, b) => a.question_number - b.question_number || compareQuestionsByScriptureRef(a, b));
+    hbq.sort((a, b) => a.question_number - b.question_number || compareQuestionsByScriptureRef(a, b));
 
     const payload = JSON.stringify({
       book_id: bookId,
@@ -456,6 +533,22 @@ class BibleDatabase {
     const meta = { viq, dq, hbq, checksum, byteSize };
     this.bundleCache.set(bookId, meta);
     return meta;
+  }
+
+  public resequenceGroup(bookId: string, category: QuestionCategory): QuizQuestion[] {
+    const group = this.state.questions.filter(
+      (q) => q.book_id === bookId && q.category === category
+    );
+    group.sort(compareQuestionsByScriptureRef);
+    const now = new Date().toISOString();
+    group.forEach((q, idx) => {
+      const nextNum = idx + 1;
+      if (q.question_number !== nextNum) {
+        q.question_number = nextNum;
+        q.updated_at = now;
+      }
+    });
+    return group;
   }
 
   public logActivity(action: string, targetId: string, details: string) {

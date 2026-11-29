@@ -145,6 +145,7 @@ export function sanitizeAppSettingsForFirestore(app: AppSettings) {
     privacy_policy_text: clampStr(app.privacy_policy_text || '', 8000),
     terms_text: clampStr(app.terms_text || '', 8000),
     about_text: clampStr(app.about_text || '', 8000),
+    global_font_size: Math.min(35, Math.max(14, Math.round(Number(app.global_font_size) || 18))),
     updated_at: new Date().toISOString(),
   };
 }

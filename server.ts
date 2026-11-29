@@ -21,6 +21,7 @@ import {
 import {
   db,
   DEFAULT_OPENROUTER_FREE_MODELS,
+  nepaliDigitsToAscii,
   UPLOADS_DIR,
   validateEnvironmentConfig,
 } from './server/db.ts';
@@ -657,9 +658,13 @@ async function startServer() {
     if (payload.app_settings && typeof payload.app_settings === 'object') {
       const envRaw = (process.env.ADMIN_DASHBOARD_ENABLED || '').trim().toLowerCase();
       const hasEnvOverride = envRaw === 'true' || envRaw === '1' || envRaw === 'on' || envRaw === 'false' || envRaw === '0' || envRaw === 'off';
+      const incomingFont = Number(payload.app_settings.global_font_size);
       state.app_settings = {
         ...state.app_settings,
         ...payload.app_settings,
+        global_font_size: Number.isFinite(incomingFont) && incomingFont >= 14
+          ? Math.min(35, Math.max(14, Math.round(incomingFont)))
+          : state.app_settings.global_font_size ?? 18,
         admin_dashboard_enabled: hasEnvOverride
           ? state.app_settings.admin_dashboard_enabled
           : typeof payload.app_settings.admin_dashboard_enabled === 'boolean'
@@ -1391,6 +1396,8 @@ Return STRICT JSON format:
     const category = normalizeText(req.query.category).toUpperCase();
     const status = normalizeText(req.query.status);
     const search = normalizeText(req.query.search).toLowerCase();
+    const normSearch = nepaliDigitsToAscii(search).replace(/^#/, '').trim();
+    const isNumericSearch = /^\d+$/.test(normSearch);
 
     let list = db.getState().questions.slice();
     if (bookId && bookId !== 'ALL') {
@@ -1403,14 +1410,30 @@ Return STRICT JSON format:
       list = list.filter((q) => q.publication_status === status);
     }
     if (search) {
-      list = list.filter(
-        (q) =>
+      list = list.filter((q) => {
+        const numStr = String(q.question_number);
+        const numMatch =
+          normSearch.length > 0 &&
+          (numStr === normSearch ||
+            `#${numStr}` === normSearch ||
+            (isNumericSearch && numStr.includes(normSearch)));
+        const textMatch =
           q.question_text.toLowerCase().includes(search) ||
           q.answer_text.toLowerCase().includes(search) ||
-          (q.chapter_ref || '').toLowerCase().includes(search)
-      );
+          (q.chapter_ref || '').toLowerCase().includes(search) ||
+          (normSearch.length > 0 &&
+            (nepaliDigitsToAscii(q.question_text).toLowerCase().includes(normSearch) ||
+              nepaliDigitsToAscii(q.answer_text).toLowerCase().includes(normSearch) ||
+              nepaliDigitsToAscii(q.chapter_ref || '').toLowerCase().includes(normSearch)));
+        return numMatch || textMatch;
+      });
     }
     list.sort((a, b) => {
+      if (isNumericSearch) {
+        const aExact = String(a.question_number) === normSearch ? 0 : 1;
+        const bExact = String(b.question_number) === normSearch ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+      }
       if (a.book_id !== b.book_id) return a.book_id.localeCompare(b.book_id);
       if (a.category !== b.category) return a.category.localeCompare(b.category);
       return a.question_number - b.question_number;
@@ -1422,11 +1445,12 @@ Return STRICT JSON format:
   app.post('/api/admin/questions', requireAdminDashboardEnabled, (req: Request, res: Response) => {
     const bookId = normalizeText(req.body?.book_id) || 'whole_bible';
     const category = validateCategory(req.body?.category);
-    const questionNumber = Number(req.body?.question_number);
+    const rawNum = Number(req.body?.question_number);
+    const initialNum = Number.isInteger(rawNum) && rawNum >= 1 ? rawNum : 1;
     const chapterRef = normalizeText(req.body?.chapter_ref);
     const questionText = normalizeText(req.body?.question_text);
     const answerText = normalizeText(req.body?.answer_text);
-    const status = validateStatus(req.body?.publication_status) || 'Draft';
+    const status = validateStatus(req.body?.publication_status) || 'Published';
 
     const state = db.getState();
     if (!category) return res.status(400).json({ error: 'Category must be VIQ, DQ, or HBQ.' });
@@ -1434,9 +1458,6 @@ Return STRICT JSON format:
     const isWholeBibleHbq = category === 'HBQ' && bookId === 'whole_bible';
     if (!book && !isWholeBibleHbq) {
       return res.status(400).json({ error: 'Valid Bible book is required.' });
-    }
-    if (!Number.isInteger(questionNumber) || questionNumber < 1) {
-      return res.status(400).json({ error: 'Question number must be a positive integer.' });
     }
     if (!questionText || !answerText) {
       return res.status(400).json({ error: 'Both Nepali question and answer are required.' });
@@ -1447,7 +1468,7 @@ Return STRICT JSON format:
       question_id: `q_${crypto.randomUUID().slice(0, 10)}`,
       book_id: bookId,
       category,
-      question_number: questionNumber,
+      question_number: initialNum,
       chapter_ref: chapterRef || undefined,
       question_text: questionText,
       answer_text: answerText,
@@ -1456,17 +1477,19 @@ Return STRICT JSON format:
       updated_at: now,
     };
     state.questions.push(newQ);
-    if (status === 'Published') bumpBookVersion(bookId);
+    const updatedQuestions = db.resequenceGroup(bookId, category);
+    bumpBookVersion(bookId);
     db.save();
 
     const updatedBook = state.books.find((b) => b.book_id === bookId);
     db.logActivity(
       'CREATE_QUESTION',
       newQ.question_id,
-      `Added ${category} #${questionNumber} in ${book ? book.english_name : 'Whole Bible'} (${status})`
+      `Added ${category} #${newQ.question_number} in ${book ? book.english_name : 'Whole Bible'} (${chapterRef || 'auto'})`
     );
     return res.status(201).json({
       question: newQ,
+      updatedQuestions,
       updatedBooks: updatedBook ? [updatedBook] : [],
       total_questions: state.questions.length,
     });
@@ -1479,6 +1502,7 @@ Return STRICT JSON format:
     if (!q) return res.status(404).json({ error: 'Question not found.' });
 
     const prevBookId = q.book_id;
+    const prevCategory = q.category;
     const nextCategory = req.body?.category ? validateCategory(req.body.category) : q.category;
     if (req.body?.category && !nextCategory) {
       return res.status(400).json({ error: 'Category must be VIQ, DQ, or HBQ.' });
@@ -1498,10 +1522,9 @@ Return STRICT JSON format:
     }
     if (req.body?.question_number !== undefined) {
       const num = Number(req.body.question_number);
-      if (!Number.isInteger(num) || num < 1) {
-        return res.status(400).json({ error: 'Question number must be a positive integer.' });
+      if (Number.isInteger(num) && num >= 1) {
+        q.question_number = num;
       }
-      q.question_number = num;
     }
     if (req.body?.chapter_ref !== undefined) {
       q.chapter_ref = normalizeText(req.body.chapter_ref) || undefined;
@@ -1518,10 +1541,20 @@ Return STRICT JSON format:
     }
     if (req.body?.publication_status !== undefined) {
       const st = validateStatus(req.body.publication_status);
-      if (!st) return res.status(400).json({ error: 'Status must be Draft or Published.' });
-      q.publication_status = st;
+      if (st) q.publication_status = st;
     }
     q.updated_at = new Date().toISOString();
+
+    const updatedMap = new Map<string, QuizQuestion>();
+    for (const item of db.resequenceGroup(q.book_id, q.category)) {
+      updatedMap.set(item.question_id, item);
+    }
+    if (prevBookId !== q.book_id || prevCategory !== q.category) {
+      for (const item of db.resequenceGroup(prevBookId, prevCategory)) {
+        updatedMap.set(item.question_id, item);
+      }
+    }
+
     bumpBookVersion(q.book_id);
     if (prevBookId !== q.book_id) {
       bumpBookVersion(prevBookId);
@@ -1538,6 +1571,7 @@ Return STRICT JSON format:
     );
     return res.json({
       question: q,
+      updatedQuestions: Array.from(updatedMap.values()),
       updatedBooks,
       total_questions: state.questions.length,
     });
@@ -1549,6 +1583,7 @@ Return STRICT JSON format:
     const target = state.questions.find((q) => q.question_id === questionId);
     if (!target) return res.status(404).json({ error: 'Question not found.' });
     state.questions = state.questions.filter((q) => q.question_id !== questionId);
+    const updatedQuestions = db.resequenceGroup(target.book_id, target.category);
     bumpBookVersion(target.book_id);
     db.save();
     const updatedBook = state.books.find((b) => b.book_id === target.book_id);
@@ -1560,6 +1595,7 @@ Return STRICT JSON format:
     return res.json({
       ok: true,
       deleted_ids: [questionId],
+      updatedQuestions,
       updatedBooks: updatedBook ? [updatedBook] : [],
       total_questions: state.questions.length,
     });
@@ -1570,16 +1606,23 @@ Return STRICT JSON format:
     if (ids.length === 0) return res.status(400).json({ error: 'No questions selected.' });
     const state = db.getState();
     const affectedBooks = new Set<string>();
+    const affectedGroups = new Set<string>();
     const deletedIds: string[] = [];
     const idSet = new Set(ids);
     state.questions = state.questions.filter((q) => {
       if (idSet.has(q.question_id)) {
         affectedBooks.add(q.book_id);
+        affectedGroups.add(`${q.book_id}::${q.category}`);
         deletedIds.push(q.question_id);
         return false;
       }
       return true;
     });
+    const updatedQuestions: QuizQuestion[] = [];
+    for (const key of affectedGroups) {
+      const [bId, cat] = key.split('::');
+      updatedQuestions.push(...db.resequenceGroup(bId, cat as QuestionCategory));
+    }
     for (const bId of affectedBooks) bumpBookVersion(bId);
     db.save();
     const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
@@ -1592,6 +1635,7 @@ Return STRICT JSON format:
       ok: true,
       deleted_count: deletedIds.length,
       deleted_ids: deletedIds,
+      updatedQuestions,
       updatedBooks,
       total_questions: state.questions.length,
     });
@@ -1603,6 +1647,7 @@ Return STRICT JSON format:
     const status = normalizeText(req.body?.status || 'ALL');
     const state = db.getState();
     const affectedBooks = new Set<string>();
+    const affectedGroups = new Set<string>();
     const deletedIds: string[] = [];
 
     state.questions = state.questions.filter((q) => {
@@ -1617,12 +1662,18 @@ Return STRICT JSON format:
         ((status === 'Published' || status === 'Draft') && q.publication_status === status);
       if (matchBook && matchCat && matchStatus) {
         affectedBooks.add(q.book_id);
+        affectedGroups.add(`${q.book_id}::${q.category}`);
         deletedIds.push(q.question_id);
         return false;
       }
       return true;
     });
 
+    const updatedQuestions: QuizQuestion[] = [];
+    for (const key of affectedGroups) {
+      const [bId, cat] = key.split('::');
+      updatedQuestions.push(...db.resequenceGroup(bId, cat as QuestionCategory));
+    }
     for (const bId of affectedBooks) bumpBookVersion(bId);
     db.save();
     const updatedBooks = state.books.filter((b) => affectedBooks.has(b.book_id));
@@ -1635,6 +1686,7 @@ Return STRICT JSON format:
       ok: true,
       deleted_count: deletedIds.length,
       deleted_ids: deletedIds,
+      updatedQuestions,
       updatedBooks,
       total_questions: state.questions.length,
     });
@@ -1713,11 +1765,12 @@ Return STRICT JSON format:
       const bookIdRaw = normalizeText(rawRow.book_id).toLowerCase();
       const bookNameRaw = normalizeText(rawRow.book_name);
       const categoryRaw = validateCategory(rawRow.category) || defaultCategory;
-      const qNum = Number(rawRow.question_number);
+      const qNumRaw = Number(rawRow.question_number);
+      const qNum = Number.isInteger(qNumRaw) && qNumRaw >= 1 ? qNumRaw : 1;
       const qText = normalizeText(rawRow.question || rawRow.question_text);
       const aText = normalizeText(rawRow.answer || rawRow.answer_text);
       const chapterRef = normalizeText(rawRow.chapter_ref);
-      const statusRaw = validateStatus(rawRow.status || rawRow.publication_status || 'Draft');
+      const statusRaw = validateStatus(rawRow.status || rawRow.publication_status || 'Published');
 
       const isWholeBibleInput =
         bookIdRaw === 'whole_bible' ||
@@ -1742,10 +1795,6 @@ Return STRICT JSON format:
         errors.push({ row: rowNum, reason: 'Missing or invalid category (must be VIQ, DQ, or HBQ).' });
         return;
       }
-      if (!Number.isInteger(qNum) || qNum < 1) {
-        errors.push({ row: rowNum, reason: `Invalid question_number: "${rawRow.question_number}"` });
-        return;
-      }
       if (!qText || !aText) {
         errors.push({ row: rowNum, reason: 'Both question and answer columns are required.' });
         return;
@@ -1760,13 +1809,13 @@ Return STRICT JSON format:
           (existing) =>
             existing.book_id === resolvedBookId &&
             existing.category === categoryRaw &&
-            (existing.question_text === qText || existing.question_number === qNum)
+            existing.question_text === qText
         ) ||
         stagedQuestions.some(
           (staged) =>
             staged.book_id === resolvedBookId &&
             staged.category === categoryRaw &&
-            (staged.question_text === qText || staged.question_number === qNum)
+            staged.question_text === qText
         );
 
       if (duplicateExists) {
@@ -1789,9 +1838,16 @@ Return STRICT JSON format:
     });
 
     const affectedBooks = new Set<string>();
+    const affectedGroups = new Set<string>();
     for (const q of stagedQuestions) {
       state.questions.push(q);
+      affectedGroups.add(`${q.book_id}::${q.category}`);
       if (q.publication_status === 'Published') affectedBooks.add(q.book_id);
+    }
+    const resequencedQuestions: QuizQuestion[] = [];
+    for (const key of affectedGroups) {
+      const [bId, cat] = key.split('::');
+      resequencedQuestions.push(...db.resequenceGroup(bId, cat as QuestionCategory));
     }
     for (const bId of affectedBooks) bumpBookVersion(bId);
     if (stagedQuestions.length > 0) db.save();
@@ -1810,7 +1866,11 @@ Return STRICT JSON format:
       error_count: errors.length,
       errors: errors.slice(0, 50),
     };
-    return res.json({ report, importedQuestions: stagedQuestions, updatedBooks });
+    return res.json({
+      report,
+      importedQuestions: resequencedQuestions.length > 0 ? resequencedQuestions : stagedQuestions,
+      updatedBooks,
+    });
   });
 
   // Export CSV / XLSX
@@ -1957,19 +2017,15 @@ Return STRICT JSON format:
     reqItem.reviewed_by = 'admin';
 
     let publishedQuestion: QuizQuestion | undefined;
+    let updatedQuestions: QuizQuestion[] = [];
     if (action === 'approve') {
       const targetCategory = overrideCategory || reqItem.category;
-      const existingInCat = state.questions.filter(
-        (q) => q.book_id === reqItem.book_id && q.category === targetCategory
-      );
-      const nextNum =
-        existingInCat.reduce((max, q) => Math.max(max, q.question_number), 0) + 1;
 
       publishedQuestion = {
         question_id: `q_${crypto.randomUUID().slice(0, 10)}`,
         book_id: reqItem.book_id,
         category: targetCategory,
-        question_number: nextNum,
+        question_number: 1,
         chapter_ref: reqItem.chapter_ref,
         question_text: editedQuestion || reqItem.question_text,
         answer_text: editedAnswer || reqItem.answer_text,
@@ -1978,6 +2034,7 @@ Return STRICT JSON format:
         updated_at: now,
       };
       state.questions.push(publishedQuestion);
+      updatedQuestions = db.resequenceGroup(reqItem.book_id, targetCategory);
       bumpBookVersion(reqItem.book_id);
       db.logActivity(
         'APPROVE_QUESTION_REQUEST',
@@ -1999,6 +2056,7 @@ Return STRICT JSON format:
     return res.json({
       request: reqItem,
       publishedQuestion,
+      updatedQuestions,
       updatedBooks: updatedBook ? [updatedBook] : [],
     });
   });
@@ -2175,11 +2233,17 @@ Return STRICT JSON format:
     if (typeof req.body?.about_text === 'string') {
       settings.about_text = req.body.about_text.trim();
     }
+    if (req.body?.global_font_size !== undefined) {
+      const parsedFont = Number(req.body.global_font_size);
+      if (Number.isFinite(parsedFont)) {
+        settings.global_font_size = Math.min(35, Math.max(14, Math.round(parsedFont)));
+      }
+    }
     db.save();
     db.logActivity(
       'UPDATE_APP_SETTINGS',
       'app_settings',
-      `Updated app configuration (admin_enabled=${db.isAdminDashboardEnabled()}, primary=${settings.ai_provider})`
+      `Updated app configuration (admin_enabled=${db.isAdminDashboardEnabled()}, font=${settings.global_font_size ?? 18}px, primary=${settings.ai_provider})`
     );
     return res.json({
       appSettings: {

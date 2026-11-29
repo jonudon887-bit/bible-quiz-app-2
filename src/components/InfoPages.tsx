@@ -232,6 +232,7 @@ export const DownloadedBooksView: React.FC<DownloadsPageProps> = ({
 interface BookmarksViewProps {
   bookmarks: BookmarkItem[];
   books: BibleBook[];
+  fontSize?: number;
   onSelectBook: (book: BibleBook) => void;
   onRemoveBookmark: (questionId: string) => void;
 }
@@ -239,6 +240,7 @@ interface BookmarksViewProps {
 export const BookmarksView: React.FC<BookmarksViewProps> = ({
   bookmarks,
   books,
+  fontSize = 18,
   onSelectBook,
   onRemoveBookmark,
 }) => {
@@ -296,10 +298,16 @@ export const BookmarksView: React.FC<BookmarksViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <p className="font-nepali font-semibold text-stone-900 dark:text-slate-100">
+                <p
+                  className="font-nepali font-semibold text-stone-900 dark:text-slate-100"
+                  style={{ fontSize: `${fontSize}px` }}
+                >
                   {bm.question_text}
                 </p>
-                <p className="font-nepali text-sm text-stone-600 dark:text-slate-300">
+                <p
+                  className="font-nepali text-stone-600 dark:text-slate-300"
+                  style={{ fontSize: `${Math.max(14, fontSize - 1)}px` }}
+                >
                   {bm.answer_text}
                 </p>
               </div>
@@ -479,9 +487,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <input
             type="range"
             min={14}
-            max={28}
+            max={35}
             step={1}
-            value={preferences.font_size}
+            value={Math.min(35, Math.max(14, preferences.font_size))}
             onChange={(e) => onUpdatePreferences({ font_size: Number(e.target.value) })}
             className="w-full accent-amber-700"
           />
@@ -589,15 +597,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 interface LegalInfoViewProps {
   mode: 'about' | 'privacy' | 'terms' | 'support';
   appSettings: AppSettings;
+  fontSize?: number;
 }
 
-export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings }) => {
+export const LegalInfoView: React.FC<LegalInfoViewProps> = ({
+  mode,
+  appSettings,
+  fontSize = 18,
+}) => {
   const titles: Record<LegalInfoViewProps['mode'], string> = {
     about: 'About Nepali Bible Quiz App',
     privacy: 'Privacy Policy & Data Disclosure',
     terms: 'Terms and Conditions',
     support: 'Contact Support',
   };
+  const bodySize = Math.max(14, Math.min(35, Math.round(fontSize * 0.88)));
 
   return (
     <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-4">
@@ -605,7 +619,10 @@ export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings 
         {titles[mode]}
       </h1>
       {mode === 'about' && (
-        <div className="space-y-3 text-sm text-stone-700 dark:text-slate-300 leading-relaxed">
+        <div
+          className="space-y-3 text-stone-700 dark:text-slate-300 leading-relaxed"
+          style={{ fontSize: `${bodySize}px` }}
+        >
           <p>{appSettings.about_text}</p>
           <p>
             All 66 Protestant Bible books are arranged in traditional order from Genesis (उत्पत्ति) to Revelation (प्रकाश), supporting offline reading, Nepali Unicode fonts, and separated VIQ, DQ, and HBQ quiz tracks.
@@ -613,7 +630,10 @@ export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings 
         </div>
       )}
       {mode === 'privacy' && (
-        <div className="space-y-4 text-sm text-stone-700 dark:text-slate-300 leading-relaxed">
+        <div
+          className="space-y-4 text-stone-700 dark:text-slate-300 leading-relaxed"
+          style={{ fontSize: `${bodySize}px` }}
+        >
           <div className="whitespace-pre-wrap">{appSettings.privacy_policy_text}</div>
           <div className="p-4 rounded-xl bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs space-y-1">
             <div className="font-semibold text-stone-900 dark:text-slate-100">
@@ -626,7 +646,10 @@ export const LegalInfoView: React.FC<LegalInfoViewProps> = ({ mode, appSettings 
         </div>
       )}
       {mode === 'terms' && (
-        <div className="space-y-3 text-sm text-stone-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+        <div
+          className="space-y-3 text-stone-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap"
+          style={{ fontSize: `${bodySize}px` }}
+        >
           {appSettings.terms_text}
         </div>
       )}

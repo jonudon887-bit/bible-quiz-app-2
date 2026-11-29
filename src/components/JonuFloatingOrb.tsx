@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, Mic, Volume2, Cpu, Zap, ShieldAlert } from 'lucide-react';
 
 export type JonuState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'executing' | 'error' | 'offline';
@@ -9,8 +9,112 @@ interface JonuFloatingOrbProps {
   unreadCount?: number;
 }
 
+const ORB_POS_STORAGE_KEY = 'nbq_jonu_orb_pos_v1';
+
+interface OrbPosition {
+  x: number;
+  y: number;
+}
+
+function clampOrbPosition(x: number, y: number, orbSize = 64): OrbPosition {
+  if (typeof window === 'undefined') return { x, y };
+  const margin = 8;
+  const maxX = Math.max(margin, window.innerWidth - orbSize - margin);
+  const maxY = Math.max(margin, window.innerHeight - orbSize - margin);
+  return {
+    x: Math.min(maxX, Math.max(margin, Math.round(x))),
+    y: Math.min(maxY, Math.max(margin, Math.round(y))),
+  };
+}
+
+function loadSavedOrbPosition(): OrbPosition | null {
+  try {
+    const raw = localStorage.getItem(ORB_POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OrbPosition>;
+    if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+      return clampOrbPosition(parsed.x, parsed.y);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const JonuFloatingOrb: React.FC<JonuFloatingOrbProps> = ({ state, onClick, unreadCount = 0 }) => {
   const [isHovered, setIsHovered] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [position, setPosition] = useState<OrbPosition | null>(() => loadSavedOrbPosition());
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setPosition((prev) => {
+        if (!prev) return null;
+        const size = containerRef.current?.offsetWidth || 64;
+        return clampOrbPosition(prev.x, prev.y, size);
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const rect = el.getBoundingClientRect();
+    const orbWidth = rect.width || 64;
+    const orbHeight = rect.height || 64;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startLeft = rect.left;
+    const startTop = rect.top;
+
+    let moved = false;
+    let latestPos: OrbPosition = { x: startLeft, y: startTop };
+
+    const handlePointerMove = (moveEvt: PointerEvent) => {
+      const dx = moveEvt.clientX - startClientX;
+      const dy = moveEvt.clientY - startClientY;
+      if (!moved && Math.hypot(dx, dy) > 5) {
+        moved = true;
+        setIsDragging(true);
+        setIsHovered(false);
+      }
+      if (moved) {
+        latestPos = clampOrbPosition(startLeft + dx, startTop + dy, Math.max(orbWidth, orbHeight));
+        setPosition(latestPos);
+      }
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      setIsDragging(false);
+      if (moved) {
+        suppressClickUntilRef.current = Date.now() + 250;
+        try {
+          localStorage.setItem(ORB_POS_STORAGE_KEY, JSON.stringify(latestPos));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
+
+  const handleOrbClick = () => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    onClick();
+  };
 
   const getStateColor = () => {
     switch (state) {
@@ -32,26 +136,51 @@ export const JonuFloatingOrb: React.FC<JonuFloatingOrbProps> = ({ state, onClick
       case 'executing': return 'JONU is executing action...';
       case 'error': return 'JONU error encountered';
       case 'offline': return 'JONU is offline';
-      default: return 'Tap JONU (Assistant)';
+      default: return 'Tap or drag JONU';
     }
   };
 
+  const showTooltipOnRight =
+    position !== null &&
+    typeof window !== 'undefined' &&
+    position.x < window.innerWidth / 2;
+
   return (
-    <div className="fixed bottom-16 right-6 z-50 flex items-center group">
+    <div
+      ref={containerRef}
+      style={
+        position
+          ? { left: `${position.x}px`, top: `${position.y}px` }
+          : undefined
+      }
+      className={`fixed z-50 flex items-center group select-none ${
+        position ? '' : 'bottom-16 right-6'
+      }`}
+    >
       {/* Tooltip / Status popup on hover */}
-      <div className={`absolute right-16 px-3 py-1.5 rounded-xl bg-slate-900/90 dark:bg-slate-900 text-white text-xs font-medium shadow-xl border border-blue-500/30 backdrop-blur-md transition-all duration-300 pointer-events-none whitespace-nowrap flex items-center gap-1.5 ${isHovered ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-2'}`}>
+      <div
+        className={`absolute ${
+          showTooltipOnRight ? 'left-18' : 'right-18'
+        } px-3 py-1.5 rounded-xl bg-slate-900/90 dark:bg-slate-900 text-white text-xs font-medium shadow-xl border border-blue-500/30 backdrop-blur-md transition-all duration-300 pointer-events-none whitespace-nowrap flex items-center gap-1.5 ${
+          isHovered && !isDragging ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-2'
+        }`}
+      >
         <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
         <span>{getStateTooltip()}</span>
       </div>
 
-      {/* Floating Orb Button */}
+      {/* Movable Floating Orb Button */}
       <button
         type="button"
-        onClick={onClick}
+        onPointerDown={handlePointerDown}
+        onClick={handleOrbClick}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full p-0.5 focus:outline-none focus:ring-4 focus:ring-cyan-500/40 shadow-2xl transition-transform hover:scale-110 active:scale-95 group"
-        aria-label="Open JONU Assistant"
+        className={`relative w-14 h-14 sm:w-16 sm:h-16 rounded-full p-0.5 focus:outline-none focus:ring-4 focus:ring-cyan-500/40 shadow-2xl touch-none select-none group ${
+          isDragging ? 'cursor-grabbing scale-105' : 'cursor-grab transition-transform hover:scale-110 active:scale-95'
+        }`}
+        aria-label="Open or move JONU Assistant"
+        title="Tap to open JONU or drag to move"
       >
         {/* Outer glowing ring */}
         <div className="absolute inset-0 rounded-full bg-gradient-to-r from-cyan-500 via-blue-600 to-purple-600 opacity-75 blur-md group-hover:opacity-100 transition-opacity animate-pulse" />

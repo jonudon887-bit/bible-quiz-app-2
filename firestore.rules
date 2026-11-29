@@ -242,6 +242,7 @@ service cloud.firestore {
           'privacy_policy_text',
           'terms_text',
           'about_text',
+          'global_font_size',
           'updated_at'
         ])
         && data.admin_dashboard_enabled is bool
@@ -255,7 +256,8 @@ service cloud.firestore {
         && (!('support_email' in data) || (data.support_email is string && data.support_email.size() <= 128))
         && (!('privacy_policy_text' in data) || (data.privacy_policy_text is string && data.privacy_policy_text.size() <= 8000))
         && (!('terms_text' in data) || (data.terms_text is string && data.terms_text.size() <= 8000))
-        && (!('about_text' in data) || (data.about_text is string && data.about_text.size() <= 8000));
+        && (!('about_text' in data) || (data.about_text is string && data.about_text.size() <= 8000))
+        && (!('global_font_size' in data) || (data.global_font_size is int && data.global_font_size >= 14 && data.global_font_size <= 35));
     }
 
     function isValidAdSettings(data) {

@@ -18,6 +18,7 @@ interface BookGridProps {
   history?: ReadingHistoryItem[];
   hbqTotalCount?: number;
   isOnline: boolean;
+  fontSize?: number;
   showHero?: boolean;
   onSelectBook: (book: BibleBook) => void;
   onOpenAiAssistant: () => void;
@@ -33,6 +34,7 @@ export const BookGrid: React.FC<BookGridProps> = ({
   history = [],
   hbqTotalCount = 0,
   isOnline,
+  fontSize = 18,
   showHero = true,
   onSelectBook,
   onOpenAiAssistant,
@@ -110,7 +112,10 @@ export const BookGrid: React.FC<BookGridProps> = ({
 
             {/* Nepali Book Title + English Name & Question Count */}
             <div className="min-w-0">
-              <h3 className="text-lg font-bold text-[#231712] dark:text-slate-100 font-nepali leading-snug group-hover:text-[#7A2D1E] dark:group-hover:text-amber-400 transition-colors truncate">
+              <h3
+                className="font-bold text-[#231712] dark:text-slate-100 font-nepali leading-snug group-hover:text-[#7A2D1E] dark:group-hover:text-amber-400 transition-colors break-words"
+                style={{ fontSize: `${Math.min(35, Math.max(14, fontSize))}px` }}
+              >
                 {book.nepali_name}
               </h3>
               <div className="text-xs sm:text-sm text-[#786860] dark:text-slate-400 tabular-nums truncate">
@@ -223,7 +228,10 @@ export const BookGrid: React.FC<BookGridProps> = ({
                   </h1>
                 </div>
               </div>
-              <p className="text-sm sm:text-base text-amber-50/95 leading-relaxed max-w-xl font-nepali">
+              <p
+                className="text-amber-50/95 leading-relaxed max-w-xl font-nepali"
+                style={{ fontSize: `${Math.min(35, Math.max(14, Math.round(fontSize * 0.9)))}px` }}
+              >
                 सबै ६६ पुस्तकका सरल बाइबल प्रश्न र उत्तर — नानीहरू र सबैका लागि। Start with Genesis — free, easy, and works offline.
               </p>
 
