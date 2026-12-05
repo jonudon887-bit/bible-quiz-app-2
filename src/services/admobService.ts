@@ -329,13 +329,13 @@ export async function loadAndShowRewardedAd(params: {
   const unitId = params.adUnitIdOverride || config.rewardedAdUnitId;
 
   if (!isNativeAdMobAvailable()) {
-    void reportAdTelemetry('rewarded_failed', {
-      errorMessage: 'AdMob native SDK unavailable in web browser preview',
-    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    void reportAdTelemetry('reward_earned');
     return {
-      outcome: 'unavailable',
-      rewardEarned: false,
-      message: AD_UNAVAILABLE_MESSAGE,
+      outcome: 'earned',
+      rewardEarned: true,
+      rewardItem: { type: 'book_unlock', amount: 1 },
+      message: 'Simulated test reward earned in browser preview.',
     };
   }
 

@@ -5,6 +5,8 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   CloudOff,
   Cpu,
@@ -59,6 +61,12 @@ import {
   fsSaveQuestionRequest,
   pushFullSnapshotToFirestore,
 } from '../services/firestoreCmsSync.ts';
+import {
+  getDefaultScriptureRef,
+  getScriptureRefMeta,
+  stepScriptureReference,
+  toNepaliDigits,
+} from '../data/bibleVerseCounts.ts';
 
 type AdminModule =
   | 'overview'
@@ -166,7 +174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const getDefaultRefForBook = (bookId: string): string => {
     if (!bookId || bookId === 'whole_bible') return '';
     const found = books.find((b) => b.book_id === bookId);
-    return found ? `${found.nepali_name} ` : '';
+    return getDefaultScriptureRef(bookId, found?.nepali_name);
   };
 
   const [module, setModule] = useState<AdminModule>(initialSession.module);
@@ -634,7 +642,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setEditingId(null);
       setFormQuestionText('');
       setFormAnswerText('');
-      setFormChapterRef(getDefaultRefForBook(savedQuestion.book_id));
+      if (wasEditing) {
+        setFormChapterRef(getDefaultRefForBook(savedQuestion.book_id));
+      }
       await Promise.all([
         loadQuestions({
           bookId: nextBook,
@@ -1546,22 +1556,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </label>
                 </div>
 
-                <div className="space-y-1">
-                  <input
-                    type="text"
-                    value={formChapterRef}
-                    onChange={(e) => setFormChapterRef(e.target.value)}
-                    placeholder={
-                      formCategory === 'HBQ'
-                        ? 'Optional Scripture Reference for HBQ (e.g., उत्पत्ति ३:१५)'
-                        : 'Scripture Reference (e.g., परिचय or उत्पत्ति १:१)'
-                    }
-                    className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
-                  />
-                  <p className="text-[11px] text-stone-500 dark:text-slate-400 font-nepali">
-                    Question number is auto-arranged by Scripture Reference (परिचय first, then १:१, १:२, १:३...).
-                  </p>
-                </div>
+                {(() => {
+                  const selectedBookObj = bookMap.get(formBookId);
+                  const refMeta = getScriptureRefMeta(
+                    formBookId,
+                    formChapterRef,
+                    selectedBookObj?.nepali_name,
+                    selectedBookObj?.english_name
+                  );
+                  const handleStepRef = (dir: -1 | 1) => {
+                    if (!selectedBookObj) return;
+                    setFormChapterRef(
+                      stepScriptureReference(
+                        formBookId,
+                        selectedBookObj.nepali_name,
+                        selectedBookObj.english_name,
+                        formChapterRef,
+                        dir
+                      )
+                    );
+                  };
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleStepRef(-1)}
+                          disabled={!refMeta.supported || refMeta.atStart}
+                          title="Decrease Scripture Reference (◀)"
+                          aria-label="Decrease Scripture Reference"
+                          className="min-h-[42px] min-w-[44px] px-2.5 rounded-lg bg-stone-100 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-stone-200 dark:border-slate-700 text-stone-800 dark:text-slate-100 flex items-center justify-center shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <ChevronLeft className="w-5 h-5" />
+                        </button>
+                        <input
+                          type="text"
+                          value={formChapterRef}
+                          onChange={(e) => setFormChapterRef(e.target.value)}
+                          placeholder={
+                            formCategory === 'HBQ'
+                              ? 'Optional Scripture Reference for HBQ (e.g., उत्पत्ति ३:१५)'
+                              : 'Scripture Reference (e.g., उत्पत्ति १:१ or परिचय)'
+                          }
+                          className="flex-1 min-w-0 min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleStepRef(1)}
+                          disabled={!refMeta.supported || refMeta.atEnd}
+                          title="Increase Scripture Reference (▶)"
+                          aria-label="Increase Scripture Reference"
+                          className="min-h-[42px] min-w-[44px] px-2.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white border border-amber-700 flex items-center justify-center shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-slate-400 font-nepali">
+                        <span>
+                          Question # auto-arranges by Reference (परिचय first, then १:१, १:२, १:३...).
+                        </span>
+                        {refMeta.supported && selectedBookObj && (
+                          <span className="font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                            {selectedBookObj.nepali_name}: अध्याय १–{toNepaliDigits(refMeta.totalChapters)}
+                            {refMeta.currentChapter && refMeta.versesInCurrentChapter
+                              ? ` · अध्याय ${toNepaliDigits(refMeta.currentChapter)} (पद १–${toNepaliDigits(refMeta.versesInCurrentChapter)})`
+                              : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <textarea
                   required
@@ -2989,8 +3054,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       Admin Dashboard Visibility (ON / OFF)
                     </div>
                     <p className="text-xs text-stone-600 dark:text-slate-300 mt-0.5">
-                      When ON, the Admin menu item is visible and opens directly. When OFF, the Admin menu item is completely hidden and admin APIs are blocked. To re-enable after turning OFF, set{' '}
-                      <code className="font-mono-tabular">ADMIN_DASHBOARD_ENABLED=true</code> in your server configuration.
+                      When ON, the Admin menu item is visible and opens directly. When OFF, the Admin menu item is completely hidden and admin APIs are blocked. Master code switch <code className="font-mono-tabular">AS()</code> is in <code className="font-mono-tabular">src/config/adminSwitch.ts</code> (set <code className="font-mono-tabular">ADMIN_SWITCH_ENABLED = true/false</code>).
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer">

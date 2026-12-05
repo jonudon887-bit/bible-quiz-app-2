@@ -26,6 +26,7 @@ interface RewardedAdModalProps {
   book: BibleBook | null;
   adSettings: AdSettings;
   isAlreadyUnlocked: boolean;
+  isAdminActive?: boolean;
   onClose: () => void;
   onDownloadComplete: (bookId: string) => void;
 }
@@ -46,6 +47,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
   book,
   adSettings,
   isAlreadyUnlocked,
+  isAdminActive,
   onClose,
   onDownloadComplete,
 }) => {
@@ -68,7 +70,7 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
 
   const isFreeOrUnlocked = book.is_free || isAlreadyUnlocked;
   const requiresRewardedAd =
-    !isFreeOrUnlocked && adSettings.ads_enabled && adSettings.rewarded_enabled;
+    !isAdminActive && !isFreeOrUnlocked && adSettings.ads_enabled && adSettings.rewarded_enabled;
 
   const downloadBookContent = async () => {
     setStep('downloading');
@@ -254,7 +256,9 @@ export const RewardedAdModal: React.FC<RewardedAdModalProps> = ({
                   <Lock className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
                 )}
                 <p>
-                  {isFreeOrUnlocked
+                  {isAdminActive
+                    ? 'Admin features are active. You can download this book instantly without watching ads.'
+                    : isFreeOrUnlocked
                     ? 'This book is unlocked on this device. Download it once for full offline reading.'
                     : requiresRewardedAd
                     ? 'Watch a short advertisement to unlock this book for offline reading.'

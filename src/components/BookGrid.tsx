@@ -50,12 +50,6 @@ export const BookGrid: React.FC<BookGridProps> = ({
   );
 
   const genesisBook = useMemo(() => books.find((b) => b.book_id === 'genesis'), [books]);
-  const heroIllustration = useMemo(
-    () =>
-      illustrations.find((i) => i.illustration_id === genesisBook?.illustration_id) ||
-      illustrations[0],
-    [illustrations, genesisBook]
-  );
 
   const filteredBooks = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -221,7 +215,7 @@ export const BookGrid: React.FC<BookGridProps> = ({
                 </div>
                 <div>
                   <div className="text-[11px] sm:text-xs font-semibold tracking-[0.14em] uppercase text-amber-100/85">
-                    CLASSIC ROYAL · BIBLE Q&amp;A LIBRARY
+                    NEPALI BIBLE QUIZ AG
                   </div>
                   <h1 className="text-3xl sm:text-4xl font-bold font-nepali tracking-tight text-white [text-wrap:balance]">
                     बाइबल प्रश्नोत्तर
@@ -275,21 +269,6 @@ export const BookGrid: React.FC<BookGridProps> = ({
                 </button>
               </div>
             </div>
-
-            {/* Subtle Desktop Illustration Accent */}
-            {heroIllustration && (
-              <div className="hidden lg:block w-56 xl:w-64 shrink-0 rounded-2xl overflow-hidden border border-white/20 bg-black/20 shadow-sm">
-                <img
-                  src={heroIllustration.url}
-                  alt={heroIllustration.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-36 object-cover opacity-95"
-                />
-                <div className="px-3 py-2 bg-black/45 text-[11px] font-nepali text-amber-50/90 truncate">
-                  {heroIllustration.nepali_caption}
-                </div>
-              </div>
-            )}
           </div>
         </section>
       )}

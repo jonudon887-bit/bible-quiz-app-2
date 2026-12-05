@@ -59,7 +59,7 @@ export function sanitizeBookForFirestore(b: BibleBook) {
     nepali_name: clampStr(b.nepali_name, 120) || clampStr(b.english_name, 120) || 'Book',
     english_name: clampStr(b.english_name, 120) || 'Book',
     testament: b.testament === 'NT' ? 'NT' : 'OT',
-    is_free: b.book_id === 'genesis' ? true : Boolean(b.is_free),
+    is_free: true,
     illustration_id: clampStr(b.illustration_id, 128) || 'ill_genesis_creation',
     content_version: Math.max(1, Math.min(1000000, Math.trunc(Number(b.content_version) || 1))),
     updated_at: clampStr(b.updated_at || new Date().toISOString(), 64),

@@ -113,7 +113,7 @@ export const DrawerNav: React.FC<DrawerNavProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-base font-bold text-stone-900 dark:text-slate-100 truncate">
-                Nepali Bible Quiz
+                Nepali Bible Quiz AG
               </div>
               <div className="text-xs text-stone-600 dark:text-slate-400 font-nepali leading-snug">
                 नेपाली बाइबल प्रश्नोत्तर · सजिलो र स्पष्ट

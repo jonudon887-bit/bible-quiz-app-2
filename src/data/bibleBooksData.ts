@@ -135,7 +135,7 @@ export const INITIAL_BIBLE_BOOKS: BibleBook[] = RAW_BOOKS.map((b) => ({
   nepali_name: b.ne,
   english_name: b.en,
   testament: b.testament,
-  is_free: b.id === 'genesis',
+  is_free: true,
   illustration_id: b.ill,
   content_version: 1,
   updated_at: '2026-01-01T00:00:00.000Z',

@@ -21,6 +21,7 @@ import {
   INITIAL_BIBLE_BOOKS,
   INITIAL_QUESTIONS,
 } from '../src/data/bibleBooksData.ts';
+import { AS } from '../src/config/adminSwitch.ts';
 
 export interface StoredUnlock {
   unlock_id: string;
@@ -81,7 +82,7 @@ function getEnvAdminDashboardOverride(): boolean | null {
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   app_name: 'Nepali Bible Quiz App',
-  admin_dashboard_enabled: getEnvAdminDashboardOverride() ?? true,
+  admin_dashboard_enabled: AS() && (getEnvAdminDashboardOverride() ?? true),
   ai_assistant_enabled: true,
   ai_provider: 'gemini',
   freellmapi_model: process.env.FREELLMAPI_MODEL || 'auto',
@@ -386,7 +387,9 @@ class BibleDatabase {
       };
 
       const envOverride = getEnvAdminDashboardOverride();
-      if (envOverride !== null) {
+      if (!AS()) {
+        mergedAppSettings.admin_dashboard_enabled = false;
+      } else if (envOverride !== null) {
         mergedAppSettings.admin_dashboard_enabled = envOverride;
       }
 
@@ -450,7 +453,7 @@ class BibleDatabase {
       }
 
       return {
-        books: parsed.books && parsed.books.length === 66 ? parsed.books : base.books,
+        books: (parsed.books && parsed.books.length === 66 ? parsed.books : base.books).map((b) => ({ ...b, is_free: true })),
         questions: loadedQuestions,
         unlocks: Array.isArray(parsed.unlocks) ? parsed.unlocks : [],
         requests: Array.isArray(parsed.requests) ? parsed.requests : [],
@@ -489,6 +492,7 @@ class BibleDatabase {
   }
 
   public isAdminDashboardEnabled(): boolean {
+    if (!AS()) return false;
     const override = getEnvAdminDashboardOverride();
     if (override !== null) return override;
     return this.state.app_settings.admin_dashboard_enabled !== false;

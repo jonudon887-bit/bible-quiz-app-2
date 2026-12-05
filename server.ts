@@ -290,16 +290,18 @@ async function startServer() {
     if (!book) return res.status(404).json({ error: 'Book not found.' });
 
     const subjectId = getSubjectId(req);
-    if (book.is_free || isBookUnlockedForSubject(bookId, subjectId)) {
+    const adminActive = db.isAdminDashboardEnabled();
+    if (book.is_free || adminActive || isBookUnlockedForSubject(bookId, subjectId)) {
       return res.json({
         already_unlocked: true,
+        ads_bypassed: true,
         book_id: bookId,
         subject_id: subjectId,
       });
     }
 
     const adConfig = resolveServerAdConfig(state.ad_settings);
-    if (!adConfig.adsEnabled || !adConfig.rewardedEnabled) {
+    if (!adConfig.adsEnabled || !adConfig.rewardedEnabled || adminActive) {
       return res.json({
         already_unlocked: false,
         ads_bypassed: true,
@@ -423,8 +425,27 @@ async function startServer() {
     const book = state.books.find((b) => b.book_id === bookId);
     if (!book) return res.status(404).json({ error: 'Book not found.' });
 
-    if (book.is_free) {
-      return res.json({ unlocked: true, book_id: bookId, ssv_verified: false });
+    if (book.is_free || db.isAdminDashboardEnabled()) {
+      const subjectId = getSubjectId(req);
+      const existingUnlock = state.unlocks.find(
+        (u) => u.book_id === bookId && u.subject_id === subjectId
+      );
+      if (!existingUnlock) {
+        state.unlocks.push({
+          unlock_id: `unl_${crypto.randomUUID().slice(0, 10)}`,
+          subject_id: subjectId,
+          book_id: bookId,
+          reward_verification_id: `admin_bypass_${Date.now()}`,
+          unlocked_at: new Date().toISOString(),
+        });
+        db.save();
+      }
+      return res.json({
+        unlocked: true,
+        book_id: bookId,
+        ssv_verified: false,
+        message: `${book.english_name} (${book.nepali_name}) unlocked via admin features.`,
+      });
     }
 
     const subjectId = getSubjectId(req);
@@ -622,7 +643,7 @@ async function startServer() {
         if (!inc) return existing;
         return {
           ...existing,
-          is_free: existing.book_id === 'genesis' ? true : Boolean(inc.is_free),
+          is_free: true,
           illustration_id: typeof inc.illustration_id === 'string' ? inc.illustration_id : existing.illustration_id,
           content_version: Math.max(
             Number(existing.content_version) || 1,

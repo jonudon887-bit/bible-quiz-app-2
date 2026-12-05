@@ -62,6 +62,7 @@ import {
   pushFullSnapshotToFirestore,
   subscribeToFirestoreCmsChanges,
 } from './services/firestoreCmsSync.ts';
+import { AS } from './config/adminSwitch.ts';
 
 const DEFAULT_AD_SETTINGS: AdSettings = {
   ads_enabled: true,
@@ -78,7 +79,7 @@ const DEFAULT_AD_SETTINGS: AdSettings = {
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   app_name: 'Nepali Bible Quiz App',
-  admin_dashboard_enabled: true,
+  admin_dashboard_enabled: AS(),
   ai_assistant_enabled: true,
   ai_provider: 'gemini',
   freellmapi_model: 'auto',
@@ -144,6 +145,14 @@ export default function App() {
     const clamped = Math.min(35, Math.max(14, Math.round(Number(preferences.font_size) || 18)));
     document.documentElement.style.setProperty('--app-font-size', `${clamped}px`);
   }, [preferences.font_size]);
+
+  const isAdminActive = AS() && Boolean(appSettings.admin_dashboard_enabled);
+
+  useEffect(() => {
+    if (!isAdminActive && route === 'admin') {
+      setRoute('home');
+    }
+  }, [isAdminActive, route]);
 
   // Monitor online/offline status
   useEffect(() => {
@@ -232,7 +241,7 @@ export default function App() {
         });
       }
     }
-    if (!bootRes.appSettings.admin_dashboard_enabled) {
+    if (!AS() || !bootRes.appSettings.admin_dashboard_enabled) {
       setRoute((prev) => (prev === 'admin' ? 'home' : prev));
     }
     void initializeAdMobAndConsent(bootRes.adSettings);
@@ -469,7 +478,7 @@ export default function App() {
               type="button"
               onClick={() => setRoute('home')}
               className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-[#231712] dark:text-slate-100 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
-              title="Nepali Bible Quiz"
+              title="Nepali Bible Quiz AG"
             >
               <span className="w-10 h-10 rounded-xl overflow-hidden shrink-0 border border-amber-500/60 bg-[#4D170F] shadow-xs">
                 <img
@@ -479,7 +488,7 @@ export default function App() {
                   className="w-full h-full object-cover scale-110"
                 />
               </span>
-              <span>Nepali Bible Quiz</span>
+              <span>Nepali Bible Quiz AG</span>
             </button>
           </div>
 
@@ -558,9 +567,9 @@ export default function App() {
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         activeRoute={route}
-        adminDashboardEnabled={Boolean(appSettings.admin_dashboard_enabled)}
+        adminDashboardEnabled={isAdminActive}
         onNavigate={(next) => {
-          if (next === 'admin' && !appSettings.admin_dashboard_enabled) {
+          if (next === 'admin' && !isAdminActive) {
             return;
           }
           setRoute(next);
@@ -719,7 +728,7 @@ export default function App() {
           />
         )}
 
-        {route === 'admin' && appSettings.admin_dashboard_enabled && (
+        {route === 'admin' && isAdminActive && (
           <AdminDashboard
             books={books}
             illustrations={illustrations}
@@ -791,6 +800,7 @@ export default function App() {
       <RewardedAdModal
         book={unlockModalBook}
         adSettings={adSettings}
+        isAdminActive={isAdminActive}
         isAlreadyUnlocked={
           unlockModalBook
             ? Boolean(
