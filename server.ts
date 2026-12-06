@@ -1663,9 +1663,14 @@ Return STRICT JSON format:
   });
 
   app.post('/api/admin/questions/delete-all', requireAdminDashboardEnabled, (req: Request, res: Response) => {
-    const bookId = normalizeText(req.body?.book_id || 'ALL');
+    const bookId = normalizeText(req.body?.book_id || '');
     const category = normalizeText(req.body?.category || 'ALL').toUpperCase();
     const status = normalizeText(req.body?.status || 'ALL');
+    if (!bookId || bookId === 'ALL') {
+      return res.status(403).json({
+        error: 'Deleting all Bible questions across all books is permanently disabled.',
+      });
+    }
     const state = db.getState();
     const affectedBooks = new Set<string>();
     const affectedGroups = new Set<string>();

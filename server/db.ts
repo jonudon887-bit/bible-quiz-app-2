@@ -143,7 +143,8 @@ export function parseScriptureSortKey(chapterRef?: string): ScriptureSortKey {
     const ve = chapVerseMatch[3] ? Number(chapVerseMatch[3]) || vs : vs;
     return { tier: 1, chapter: ch, verse: vs, verseEnd: ve };
   }
-  const chapOnlyMatch = norm.match(/(\d+)/);
+  const withoutBookPrefix = norm.replace(/^[1-3]\s+[a-z\u0900-\u097f\-]+\s*/i, '');
+  const chapOnlyMatch = withoutBookPrefix.match(/(\d+)/);
   if (chapOnlyMatch) {
     const ch = Number(chapOnlyMatch[1]) || 0;
     return { tier: 1, chapter: ch, verse: 0, verseEnd: 0 };

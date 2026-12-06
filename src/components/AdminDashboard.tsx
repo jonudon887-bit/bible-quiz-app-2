@@ -115,6 +115,7 @@ const VALID_ADMIN_MODULES: AdminModule[] = [
 ];
 
 interface AdminUploadSession {
+  sessionVersion?: number;
   module: AdminModule;
   formBookId: string;
   formCategory: QuestionCategory;
@@ -124,10 +125,11 @@ interface AdminUploadSession {
 
 function loadAdminSession(): AdminUploadSession {
   const defaults: AdminUploadSession = {
+    sessionVersion: 2,
     module: 'overview',
     formBookId: 'genesis',
     formCategory: 'VIQ',
-    qFilterBook: 'ALL',
+    qFilterBook: 'genesis',
     qFilterCat: 'ALL',
   };
   try {
@@ -153,11 +155,21 @@ function loadAdminSession(): AdminUploadSession {
       typeof parsed.formBookId === 'string' && parsed.formBookId.trim()
         ? parsed.formBookId.trim()
         : defaults.formBookId;
-    const qFilterBook =
+    const rawFilterBook =
       typeof parsed.qFilterBook === 'string' && parsed.qFilterBook.trim()
         ? parsed.qFilterBook.trim()
-        : defaults.qFilterBook;
-    return { module: mod, formBookId, formCategory, qFilterBook, qFilterCat };
+        : formBookId;
+    // Migrate pre-v2 sessions so the question list opens on the currently selected form book instead of ALL/Chronicles
+    const qFilterBook =
+      parsed.sessionVersion === 2 ? rawFilterBook : formBookId;
+    return {
+      sessionVersion: 2,
+      module: mod,
+      formBookId,
+      formCategory,
+      qFilterBook,
+      qFilterCat,
+    };
   } catch {
     return defaults;
   }
@@ -196,6 +208,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Questions CMS (strictly separated VIQ, DQ & HBQ)
   const formRef = useRef<HTMLFormElement>(null);
+  const questionsReqSeqRef = useRef(0);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [qLoading, setQLoading] = useState(false);
   const [qSaving, setQSaving] = useState(false);
@@ -283,6 +296,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     try {
       const sessionPayload: AdminUploadSession = {
+        sessionVersion: 2,
         module,
         formBookId,
         formCategory,
@@ -349,7 +363,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     category?: 'ALL' | QuestionCategory;
     search?: string;
   }) => {
+    const reqId = ++questionsReqSeqRef.current;
     setQLoading(true);
+    setQuestions([]);
+    setSelectedQIds(new Set());
     try {
       const bookVal = overrides?.bookId ?? qFilterBook;
       const catVal = overrides?.category ?? qFilterCat;
@@ -363,12 +380,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const data = await apiRequest<{ questions: QuizQuestion[] }>(
         `/api/admin/questions?${params.toString()}`
       );
+      if (reqId !== questionsReqSeqRef.current) return;
       setQuestions(data.questions);
       setSelectedQIds(new Set());
     } catch (err) {
+      if (reqId !== questionsReqSeqRef.current) return;
       notifyErr(err);
     } finally {
-      setQLoading(false);
+      if (reqId === questionsReqSeqRef.current) {
+        setQLoading(false);
+      }
     }
   };
 
@@ -794,32 +815,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     void executeBulkAction(action).catch(notifyErr);
   };
 
-  const requestDeleteAllQuestions = (scope: 'filtered' | 'all_bible') => {
-    const targetBook = scope === 'all_bible' ? 'ALL' : qFilterBook;
-    const targetCat = scope === 'all_bible' ? 'ALL' : qFilterCat;
-    const totalCount =
-      scope === 'all_bible'
-        ? overviewStats.total_questions ?? questions.length
-        : questions.length;
+  const requestDeleteFilteredQuestions = () => {
+    if (qFilterBook === 'ALL' || questions.length === 0) return;
 
+    const targetIds = questions.map((q) => q.question_id);
     const bookLabel =
-      targetBook === 'ALL'
-        ? 'All 66 Bible Books + Whole Bible'
-        : targetBook === 'whole_bible'
+      qFilterBook === 'whole_bible'
         ? 'Whole Bible (HBQ)'
-        : bookMap.get(targetBook)?.english_name || targetBook;
+        : bookMap.get(qFilterBook)?.english_name || qFilterBook;
 
     setConfirmDialog({
-      title:
-        scope === 'all_bible'
-          ? 'Delete ALL Questions in Entire Bible'
-          : 'Delete All Filtered Questions',
-      message:
-        scope === 'all_bible'
-          ? `This will permanently delete all ${totalCount} questions across the entire Bible (VIQ, DQ, and HBQ) from Firebase Cloud DB and the app. Your 66 Bible books and chapters remain intact so you can add or edit fresh questions right after.`
-          : `This will permanently delete all ${questions.length} matching questions (${bookLabel}, Category: ${targetCat}) from Firebase Cloud DB and the app.`,
-      confirmLabel:
-        scope === 'all_bible' ? 'Yes, Delete Entire Bible Quiz' : 'Delete Matching Questions',
+      title: 'Delete Filtered Book Questions',
+      message: `This will permanently delete ${targetIds.length} shown questions (${bookLabel}, Category: ${qFilterCat}) from Firebase Cloud DB and the app.`,
+      confirmLabel: `Delete ${targetIds.length} Questions`,
       danger: true,
       onConfirm: async () => {
         const res = await apiRequest<{
@@ -829,16 +837,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           updatedQuestions?: QuizQuestion[];
           updatedBooks?: BibleBook[];
           total_questions?: number;
-        }>('/api/admin/questions/delete-all', {
+        }>('/api/admin/questions/bulk-delete', {
           method: 'POST',
-          body: JSON.stringify({
-            book_id: targetBook,
-            category: targetCat,
-            status: 'ALL',
-          }),
+          body: JSON.stringify({ question_ids: targetIds }),
         });
         await fsDeleteQuestions(
-          res.deleted_ids || [],
+          res.deleted_ids || targetIds,
           res.updatedBooks || [],
           res.total_questions
         );
@@ -852,7 +856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         await computeNextQuestionNumber(formBookId, formCategory);
         onDataChanged();
         notify(
-          `Deleted ${res.deleted_count} questions and synced empty state to Firebase Cloud DB.`
+          `Deleted ${res.deleted_count} questions from ${bookLabel} and synced to Firebase Cloud DB.`
         );
       },
     });
@@ -1441,6 +1445,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           if (cat !== 'HBQ' && formBookId === 'whole_bible') {
                             setFormBookId('genesis');
                             setFormChapterRef(getDefaultRefForBook('genesis'));
+                            if (qFilterBook === 'whole_bible') {
+                              setQFilterBook('genesis');
+                            }
                           }
                         }
                       }}
@@ -1514,6 +1521,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setFormBookId(nextBookId);
                         if (!editingId) {
                           setFormChapterRef(getDefaultRefForBook(nextBookId));
+                          setQFilterBook(nextBookId);
                         }
                       }}
                       className="w-full min-h-[42px] px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
@@ -1544,6 +1552,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setFormBookId('genesis');
                           if (!editingId) {
                             setFormChapterRef(getDefaultRefForBook('genesis'));
+                            if (qFilterBook === 'whole_bible') {
+                              setQFilterBook('genesis');
+                            }
                           }
                         }
                       }}
@@ -1670,8 +1681,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <select
                     value={qFilterBook}
-                    onChange={(e) => setQFilterBook(e.target.value)}
+                    onChange={(e) => {
+                      const nextFilterBook = e.target.value;
+                      setQFilterBook(nextFilterBook);
+                      if (nextFilterBook !== 'ALL' && !editingId) {
+                        if (nextFilterBook === 'whole_bible') {
+                          setFormCategory('HBQ');
+                          setFormBookId('whole_bible');
+                          setFormChapterRef('');
+                        } else {
+                          setFormBookId(nextFilterBook);
+                          setFormChapterRef(getDefaultRefForBook(nextFilterBook));
+                        }
+                      }
+                    }}
                     className="sm:col-span-5 min-h-[40px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
+                    aria-label="Filter questions by Bible book"
                   >
                     <option value="ALL">All 66 Books + Whole Bible</option>
                     <option value="whole_bible">0. Whole Bible (HBQ)</option>
@@ -1752,28 +1777,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {(qFilterBook !== 'ALL' || qFilterCat !== 'ALL') &&
-                      questions.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => requestDeleteAllQuestions('filtered')}
-                          className="min-h-[38px] px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete Filtered ({questions.length})</span>
-                        </button>
-                      )}
-                    <button
-                      type="button"
-                      disabled={(overviewStats.total_questions ?? questions.length) === 0}
-                      onClick={() => requestDeleteAllQuestions('all_bible')}
-                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>
-                        Delete All Bible Questions ({overviewStats.total_questions ?? questions.length})
-                      </span>
-                    </button>
+                    <span className="text-xs font-medium text-stone-500 dark:text-slate-400">
+                      {qFilterBook === 'ALL'
+                        ? 'Showing: All Books'
+                        : qFilterBook === 'whole_bible'
+                        ? 'Showing: Whole Bible (HBQ)'
+                        : `Showing: ${bookMap.get(qFilterBook)?.nepali_name || qFilterBook} (${
+                            bookMap.get(qFilterBook)?.english_name || qFilterBook
+                          })`}{' '}
+                      · {questions.length} questions
+                    </span>
+                    {qFilterBook !== 'ALL' && questions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={requestDeleteFilteredQuestions}
+                        className="min-h-[38px] px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete Filtered ({questions.length})</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
