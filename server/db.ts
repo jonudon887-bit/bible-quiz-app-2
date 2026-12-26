@@ -10,6 +10,7 @@ import type {
   BibleIllustration,
   BookmarkItem,
   QuestionCategory,
+  QuestionCorrectionReport,
   QuestionRequest,
   QuizQuestion,
   ReadingHistoryItem,
@@ -36,6 +37,7 @@ export interface DatabaseState {
   questions: QuizQuestion[];
   unlocks: StoredUnlock[];
   requests: QuestionRequest[];
+  corrections: QuestionCorrectionReport[];
   illustrations: BibleIllustration[];
   bookmarks: Array<BookmarkItem & { user_id: string }>;
   history: Array<ReadingHistoryItem & { user_id: string }>;
@@ -176,6 +178,7 @@ function createInitialState(): DatabaseState {
     questions: INITIAL_QUESTIONS.map((q) => ({ ...q })),
     unlocks: [],
     requests: [],
+    corrections: [],
     illustrations: BUILTIN_ILLUSTRATIONS.map((i) => ({ ...i })),
     bookmarks: [],
     history: [],
@@ -458,6 +461,7 @@ class BibleDatabase {
         questions: loadedQuestions,
         unlocks: Array.isArray(parsed.unlocks) ? parsed.unlocks : [],
         requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+        corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
         illustrations:
           parsed.illustrations && parsed.illustrations.length > 0
             ? parsed.illustrations

@@ -221,6 +221,108 @@
         "created_at"
       ]
     },
+    "QuestionCorrectionDoc": {
+      "title": "Question / Answer Correction Report",
+      "description": "User-submitted report flagging a wrong answer or wrong question along with the suggested right answer/question.",
+      "type": "object",
+      "properties": {
+        "report_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "question_id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "book_id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["VIQ", "DQ", "HBQ"]
+        },
+        "question_number": {
+          "type": "integer"
+        },
+        "chapter_ref": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "issue_type": {
+          "type": "string",
+          "enum": ["wrong_answer", "wrong_question"]
+        },
+        "original_question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "original_answer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "suggested_question": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "suggested_answer": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "user_note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reporter_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Applied", "Dismissed"]
+        },
+        "admin_note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reviewed_at": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "created_at": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "report_id",
+        "question_id",
+        "book_id",
+        "category",
+        "question_number",
+        "issue_type",
+        "original_question",
+        "original_answer",
+        "reporter_name",
+        "user_id",
+        "status",
+        "created_at"
+      ]
+    },
     "BibleIllustrationDoc": {
       "title": "Bible Illustration",
       "description": "Built-in or admin-uploaded illustration asset for Bible books.",
@@ -561,6 +663,10 @@
     "/question_requests/{requestId}": {
       "schema": { "$ref": "#/entities/QuestionRequestDoc" },
       "description": "Public reader question submissions reviewed and approved/rejected by admins."
+    },
+    "/question_corrections/{reportId}": {
+      "schema": { "$ref": "#/entities/QuestionCorrectionDoc" },
+      "description": "User-submitted Wrong Ans / Wrong Question reports and suggested corrections for Admin review."
     },
     "/illustrations/{illustrationId}": {
       "schema": { "$ref": "#/entities/BibleIllustrationDoc" },

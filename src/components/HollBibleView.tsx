@@ -8,6 +8,8 @@ import {
   Clock,
   Eye,
   EyeOff,
+  Flag,
+  HelpCircle,
   Loader2,
   Plus,
   Search,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   BibleBook,
+  CorrectionIssueType,
   QuestionCategory,
   QuestionRequest,
   QuizQuestion,
@@ -26,6 +29,7 @@ import type {
 } from '../types.ts';
 import { apiRequest } from '../utils/api.ts';
 import { fsSaveQuestionRequest } from '../services/firestoreCmsSync.ts';
+import { QuestionCorrectionModal } from './QuestionCorrectionModal.tsx';
 import { speakWithJonuFemaleVoice, stopJonuVoice } from '../utils/jonuVoice.ts';
 
 interface HollBibleViewProps {
@@ -67,6 +71,10 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
   const [hbqSearch, setHbqSearch] = useState('');
   const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
   const [speakingQuestionId, setSpeakingQuestionId] = useState<string | null>(null);
+  const [correctionTarget, setCorrectionTarget] = useState<{
+    question: QuizQuestion;
+    issueType: CorrectionIssueType;
+  } | null>(null);
 
   // Request submission state
   const [requestMode, setRequestMode] = useState<'specific' | 'general'>('specific');
@@ -540,16 +548,40 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
                     )}
 
                     {isRevealed && (
-                      <div className="pt-3 border-t border-stone-100 dark:border-slate-800">
-                        <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400 mb-1">
-                          उत्तर (Answer)
+                      <div className="pt-3 border-t border-stone-100 dark:border-slate-800 space-y-2.5">
+                        <div>
+                          <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400 mb-1">
+                            उत्तर (Answer)
+                          </div>
+                          <p
+                            className="font-nepali text-stone-800 dark:text-slate-200 leading-relaxed"
+                            style={{ fontSize: `${Math.max(15, fontSize - 1)}px` }}
+                          >
+                            {q.answer_text}
+                          </p>
                         </div>
-                        <p
-                          className="font-nepali text-stone-800 dark:text-slate-200 leading-relaxed"
-                          style={{ fontSize: `${Math.max(15, fontSize - 1)}px` }}
-                        >
-                          {q.answer_text}
-                        </p>
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCorrectionTarget({ question: q, issueType: 'wrong_answer' })
+                            }
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/30 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Flag className="w-3 h-3" />
+                            <span>Wrong Ans ?</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCorrectionTarget({ question: q, issueType: 'wrong_question' })
+                            }
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1 transition-colors"
+                          >
+                            <HelpCircle className="w-3 h-3" />
+                            <span>Wrong Question</span>
+                          </button>
+                        </div>
                       </div>
                     )}
                   </article>
@@ -863,6 +895,20 @@ export const HollBibleView: React.FC<HollBibleViewProps> = ({
             </div>
           </div>
       )}
+      <QuestionCorrectionModal
+        question={correctionTarget?.question || null}
+        initialIssueType={correctionTarget?.issueType || 'wrong_answer'}
+        bookLabel={
+          correctionTarget?.question.book_id === 'whole_bible'
+            ? 'सम्पूर्ण बाइबल (Whole Bible)'
+            : correctionTarget
+            ? `${bookMap.get(correctionTarget.question.book_id)?.nepali_name || correctionTarget.question.book_id} (${
+                bookMap.get(correctionTarget.question.book_id)?.english_name || ''
+              })`
+            : undefined
+        }
+        onClose={() => setCorrectionTarget(null)}
+      />
     </div>
   );
 };

@@ -4,6 +4,29 @@ export type ReadingMode = 'direct' | 'indirect';
 export type ThemeMode = 'light' | 'dark';
 export type Testament = 'OT' | 'NT';
 export type RequestStatus = 'Pending' | 'Approved' | 'Rejected';
+export type CorrectionIssueType = 'wrong_answer' | 'wrong_question';
+export type CorrectionStatus = 'Pending' | 'Applied' | 'Dismissed';
+
+export interface QuestionCorrectionReport {
+  report_id: string;
+  question_id: string;
+  book_id: string;
+  category: QuestionCategory;
+  question_number: number;
+  chapter_ref?: string;
+  issue_type: CorrectionIssueType;
+  original_question: string;
+  original_answer: string;
+  suggested_question?: string;
+  suggested_answer?: string;
+  user_note?: string;
+  reporter_name: string;
+  user_id: string;
+  status: CorrectionStatus;
+  admin_note?: string;
+  reviewed_at?: string;
+  created_at: string;
+}
 
 export interface BibleBook {
   book_id: string;

@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   setDoc,
@@ -17,6 +18,7 @@ import type {
   AppSettings,
   BibleBook,
   BibleIllustration,
+  QuestionCorrectionReport,
   QuestionRequest,
   QuizQuestion,
 } from '../types.ts';
@@ -27,6 +29,7 @@ export interface FirestoreCmsSnapshot {
   questions: QuizQuestion[];
   illustrations: BibleIllustration[];
   requests: QuestionRequest[];
+  corrections: QuestionCorrectionReport[];
   app_settings?: Partial<AppSettings>;
   ad_settings?: Partial<AdSettings>;
   cms_meta?: {
@@ -109,6 +112,43 @@ export function sanitizeRequestForFirestore(r: QuestionRequest) {
   }
   if (r.reviewed_by && clampStr(r.reviewed_by, 64)) {
     obj.reviewed_by = clampStr(r.reviewed_by, 64);
+  }
+  return obj;
+}
+
+export function sanitizeCorrectionForFirestore(c: QuestionCorrectionReport) {
+  const now = new Date().toISOString();
+  const obj: Record<string, unknown> = {
+    report_id: normalizeId(c.report_id, 'rep'),
+    question_id: normalizeId(c.question_id, 'q'),
+    book_id: clampStr(c.book_id || 'genesis', 64) || 'genesis',
+    category: c.category === 'DQ' || c.category === 'HBQ' ? c.category : 'VIQ',
+    question_number: Math.max(1, Math.min(100000, Math.trunc(Number(c.question_number) || 1))),
+    issue_type: c.issue_type === 'wrong_question' ? 'wrong_question' : 'wrong_answer',
+    original_question: clampStr(c.original_question, 2000) || '...',
+    original_answer: clampStr(c.original_answer, 5000) || '...',
+    reporter_name: clampStr(c.reporter_name || 'Bible Reader', 100) || 'Bible Reader',
+    user_id: clampStr(c.user_id || 'public_reader', 128) || 'public_reader',
+    status: c.status === 'Applied' || c.status === 'Dismissed' ? c.status : 'Pending',
+    created_at: clampStr(c.created_at || now, 64),
+  };
+  if (c.chapter_ref && clampStr(c.chapter_ref, 200)) {
+    obj.chapter_ref = clampStr(c.chapter_ref, 200);
+  }
+  if (c.suggested_question && clampStr(c.suggested_question, 2000)) {
+    obj.suggested_question = clampStr(c.suggested_question, 2000);
+  }
+  if (c.suggested_answer && clampStr(c.suggested_answer, 5000)) {
+    obj.suggested_answer = clampStr(c.suggested_answer, 5000);
+  }
+  if (c.user_note && clampStr(c.user_note, 1000)) {
+    obj.user_note = clampStr(c.user_note, 1000);
+  }
+  if (c.admin_note && clampStr(c.admin_note, 1000)) {
+    obj.admin_note = clampStr(c.admin_note, 1000);
+  }
+  if (c.reviewed_at && clampStr(c.reviewed_at, 64)) {
+    obj.reviewed_at = clampStr(c.reviewed_at, 64);
   }
   return obj;
 }
@@ -277,6 +317,20 @@ export async function fetchFirestoreSnapshot(): Promise<FirestoreCmsSnapshot> {
     handleFirestoreError(err, OperationType.LIST, 'question_requests');
   }
 
+  let corrections: QuestionCorrectionReport[] = [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'question_corrections'),
+        where('status', 'in', ['Pending', 'Applied', 'Dismissed']),
+        limit(250)
+      )
+    );
+    corrections = snap.docs.map((d) => d.data() as QuestionCorrectionReport);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'question_corrections');
+  }
+
   const initialized = Boolean(
     cmsMetaDoc?.initialized === true || books.length > 0 || questions.length > 0
   );
@@ -287,6 +341,7 @@ export async function fetchFirestoreSnapshot(): Promise<FirestoreCmsSnapshot> {
     questions,
     illustrations,
     requests: requests.sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    corrections: corrections.sort((a, b) => b.created_at.localeCompare(a.created_at)),
     app_settings: appDoc as Partial<AppSettings> | undefined,
     ad_settings: adsDoc as Partial<AdSettings> | undefined,
     cms_meta: cmsMetaDoc as FirestoreCmsSnapshot['cms_meta'],
@@ -299,6 +354,7 @@ export async function pushFullSnapshotToFirestore(
     questions: QuizQuestion[];
     illustrations?: BibleIllustration[];
     requests?: QuestionRequest[];
+    corrections?: QuestionCorrectionReport[];
     app_settings?: AppSettings;
     ad_settings?: AdSettings;
   },
@@ -358,6 +414,16 @@ export async function pushFullSnapshotToFirestore(
       type: 'set',
       collectionName: 'question_requests',
       docId: String(clean.request_id),
+      data: clean,
+    });
+  }
+
+  for (const corrItem of snapshot.corrections || []) {
+    const clean = sanitizeCorrectionForFirestore(corrItem);
+    ops.push({
+      type: 'set',
+      collectionName: 'question_corrections',
+      docId: String(clean.report_id),
       data: clean,
     });
   }
@@ -537,6 +603,43 @@ export async function fsSaveQuestionRequest(reqItem: QuestionRequest): Promise<v
     await setDoc(doc(db, 'question_requests', String(clean.request_id)), clean);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fsSaveQuestionCorrection(report: QuestionCorrectionReport): Promise<void> {
+  const clean = sanitizeCorrectionForFirestore(report);
+  const path = `question_corrections/${String(clean.report_id)}`;
+  try {
+    await setDoc(doc(db, 'question_corrections', String(clean.report_id)), clean);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fsDeleteQuestionCorrection(reportId: string): Promise<void> {
+  const id = normalizeId(reportId, 'rep');
+  const path = `question_corrections/${id}`;
+  try {
+    await deleteDoc(doc(db, 'question_corrections', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function fsFetchQuestionCorrections(): Promise<QuestionCorrectionReport[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'question_corrections'),
+        where('status', 'in', ['Pending', 'Applied', 'Dismissed']),
+        limit(250)
+      )
+    );
+    return snap.docs
+      .map((d) => d.data() as QuestionCorrectionReport)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'question_corrections');
   }
 }
 

@@ -188,6 +188,74 @@ service cloud.firestore {
         && data.created_at.size() <= 64;
     }
 
+    function isValidQuestionCorrection(data, reportId) {
+      return data.keys().hasAll([
+          'report_id',
+          'question_id',
+          'book_id',
+          'category',
+          'question_number',
+          'issue_type',
+          'original_question',
+          'original_answer',
+          'reporter_name',
+          'user_id',
+          'status',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'report_id',
+          'question_id',
+          'book_id',
+          'category',
+          'question_number',
+          'chapter_ref',
+          'issue_type',
+          'original_question',
+          'original_answer',
+          'suggested_question',
+          'suggested_answer',
+          'user_note',
+          'reporter_name',
+          'user_id',
+          'status',
+          'admin_note',
+          'reviewed_at',
+          'created_at'
+        ])
+        && isValidId(data.report_id)
+        && data.report_id == reportId
+        && isValidId(data.question_id)
+        && isValidBookId(data.book_id)
+        && data.category in ['VIQ', 'DQ', 'HBQ']
+        && data.question_number is int
+        && data.question_number >= 1
+        && data.question_number <= 100000
+        && (!('chapter_ref' in data) || (data.chapter_ref is string && data.chapter_ref.size() <= 200))
+        && data.issue_type in ['wrong_answer', 'wrong_question']
+        && data.original_question is string
+        && data.original_question.size() >= 1
+        && data.original_question.size() <= 2000
+        && data.original_answer is string
+        && data.original_answer.size() >= 1
+        && data.original_answer.size() <= 5000
+        && (!('suggested_question' in data) || (data.suggested_question is string && data.suggested_question.size() <= 2000))
+        && (!('suggested_answer' in data) || (data.suggested_answer is string && data.suggested_answer.size() <= 5000))
+        && (!('user_note' in data) || (data.user_note is string && data.user_note.size() <= 1000))
+        && data.reporter_name is string
+        && data.reporter_name.size() >= 1
+        && data.reporter_name.size() <= 100
+        && data.user_id is string
+        && data.user_id.size() >= 1
+        && data.user_id.size() <= 128
+        && data.status in ['Pending', 'Applied', 'Dismissed']
+        && (!('admin_note' in data) || (data.admin_note is string && data.admin_note.size() <= 1000))
+        && (!('reviewed_at' in data) || (data.reviewed_at is string && data.reviewed_at.size() <= 64))
+        && data.created_at is string
+        && data.created_at.size() >= 4
+        && data.created_at.size() <= 64;
+    }
+
     function isValidIllustration(data, illustrationId) {
       return data.keys().hasAll([
           'illustration_id',
@@ -591,6 +659,31 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdminDashboardOn() && isValidId(requestId);
+    }
+
+    // Public Reader Wrong Question / Wrong Answer Correction Reports + Admin Review
+    match /question_corrections/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if resource.data.status in ['Pending', 'Applied', 'Dismissed'];
+
+      allow create: if isValidId(reportId)
+        && isValidQuestionCorrection(incoming(), reportId)
+        && incoming().status == 'Pending';
+
+      allow update: if isAdminDashboardOn()
+        && isValidId(reportId)
+        && isValidQuestionCorrection(incoming(), reportId)
+        && incoming().report_id == existing().report_id
+        && incoming().question_id == existing().question_id
+        && incoming().created_at == existing().created_at
+        && incoming().user_id == existing().user_id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'admin_note',
+          'reviewed_at'
+        ]);
+
+      allow delete: if isAdminDashboardOn() && isValidId(reportId);
     }
 
     // Bible Illustrations

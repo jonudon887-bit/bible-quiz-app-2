@@ -273,6 +273,7 @@ export default function App() {
             questions: fsSnapshot.questions,
             illustrations: fsSnapshot.illustrations,
             requests: fsSnapshot.requests,
+            corrections: fsSnapshot.corrections,
             app_settings: fsSnapshot.app_settings,
             ad_settings: fsSnapshot.ad_settings,
           }),
@@ -295,6 +296,7 @@ export default function App() {
           questions: QuizQuestion[];
           illustrations: BibleIllustration[];
           requests: unknown[];
+          corrections?: unknown[];
           ad_settings: AdSettings;
           app_settings: AppSettings;
         }>('/api/admin/sync/state').catch(() => null);
@@ -305,6 +307,7 @@ export default function App() {
               questions: serverSyncState.questions,
               illustrations: serverSyncState.illustrations,
               requests: serverSyncState.requests as never,
+              corrections: serverSyncState.corrections as never,
               app_settings: serverSyncState.app_settings,
               ad_settings: serverSyncState.ad_settings,
             },

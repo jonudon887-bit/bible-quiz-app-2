@@ -14,6 +14,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  Flag,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -42,6 +43,7 @@ import type {
   ImportReport,
   PublicationStatus,
   QuestionCategory,
+  QuestionCorrectionReport,
   QuestionRequest,
   QuizQuestion,
 } from '../types.ts';
@@ -52,12 +54,15 @@ import {
   fetchFirestoreSnapshot,
   fsBulkUpdateQuestions,
   fsDeleteIllustration,
+  fsDeleteQuestionCorrection,
   fsDeleteQuestions,
+  fsFetchQuestionCorrections,
   fsSaveAdSettings,
   fsSaveAppSettings,
   fsSaveBook,
   fsSaveIllustration,
   fsSaveQuestion,
+  fsSaveQuestionCorrection,
   fsSaveQuestionRequest,
   pushFullSnapshotToFirestore,
 } from '../services/firestoreCmsSync.ts';
@@ -72,6 +77,7 @@ type AdminModule =
   | 'overview'
   | 'questions'
   | 'requests'
+  | 'corrections'
   | 'books'
   | 'illustrations'
   | 'import_export'
@@ -103,6 +109,7 @@ const VALID_ADMIN_MODULES: AdminModule[] = [
   'overview',
   'questions',
   'requests',
+  'corrections',
   'books',
   'illustrations',
   'import_export',
@@ -237,6 +244,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Question Requests Review Queue
   const [requests, setRequests] = useState<QuestionRequest[]>([]);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+
+  // Wrong Q / Wrong Answer User Correction Reports
+  const [corrections, setCorrections] = useState<QuestionCorrectionReport[]>([]);
+  const [corrFilter, setCorrFilter] = useState<'ALL' | 'Pending' | 'Applied' | 'Dismissed'>('Pending');
+  const [corrEditQ, setCorrEditQ] = useState<Record<string, string>>({});
+  const [corrEditA, setCorrEditA] = useState<Record<string, string>>({});
+  const [corrNotes, setCorrNotes] = useState<Record<string, string>>({});
+  const [corrBusyId, setCorrBusyId] = useState<string | null>(null);
 
   // Illustrations Upload
   const [adminIllustrations, setAdminIllustrations] = useState<BibleIllustration[]>(illustrations);
@@ -425,6 +440,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const loadCorrections = async () => {
+    try {
+      const remoteList = await fsFetchQuestionCorrections().catch(() => null);
+      if (remoteList && remoteList.length > 0) {
+        const synced = await apiRequest<{ corrections: QuestionCorrectionReport[] }>(
+          '/api/admin/corrections/sync',
+          {
+            method: 'POST',
+            body: JSON.stringify({ corrections: remoteList }),
+          }
+        );
+        setCorrections(synced.corrections);
+      } else {
+        const data = await apiRequest<{ corrections: QuestionCorrectionReport[] }>(
+          '/api/admin/corrections'
+        );
+        setCorrections(data.corrections);
+      }
+    } catch (err) {
+      notifyErr(err);
+    }
+  };
+
   const loadIllustrations = async () => {
     try {
       const data = await apiRequest<{ illustrations: BibleIllustration[] }>(
@@ -512,6 +550,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           questions: QuizQuestion[];
           illustrations: BibleIllustration[];
           requests: QuestionRequest[];
+          corrections?: QuestionCorrectionReport[];
           ad_settings: AdSettings;
           app_settings: AppSettings;
         }>('/api/admin/sync/state');
@@ -530,6 +569,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               questions: fsSnap.questions,
               illustrations: fsSnap.illustrations,
               requests: fsSnap.requests,
+              corrections: fsSnap.corrections,
               app_settings: fsSnap.app_settings,
               ad_settings: fsSnap.ad_settings,
             }),
@@ -544,6 +584,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             questions: QuizQuestion[];
             illustrations: BibleIllustration[];
             requests: QuestionRequest[];
+            corrections?: QuestionCorrectionReport[];
             ad_settings: AdSettings;
             app_settings: AppSettings;
           }>('/api/admin/sync/state');
@@ -558,6 +599,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await loadOverview();
       if (module === 'questions') await loadQuestions();
       if (module === 'requests') await loadRequests();
+      if (module === 'corrections') await loadCorrections();
       if (module === 'illustrations') await loadIllustrations();
       onDataChanged();
     } catch (err) {
@@ -571,6 +613,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (module === 'overview') void loadOverview();
     if (module === 'questions') void loadQuestions();
     if (module === 'requests') void loadRequests();
+    if (module === 'corrections') void loadCorrections();
     if (module === 'illustrations') void loadIllustrations();
     if (module === 'ads') void loadAdStatus();
     if (module === 'ai_providers') void loadAiStatus();
@@ -910,6 +953,73 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleResolveCorrection = async (
+    report: QuestionCorrectionReport,
+    action: 'apply' | 'dismiss'
+  ) => {
+    if (corrBusyId) return;
+    setCorrBusyId(report.report_id);
+    try {
+      const nextQuestion =
+        corrEditQ[report.report_id] ??
+        report.suggested_question ??
+        report.original_question;
+      const nextAnswer =
+        corrEditA[report.report_id] ??
+        report.suggested_answer ??
+        report.original_answer;
+      const res = await apiRequest<{
+        report: QuestionCorrectionReport;
+        updatedQuestion?: QuizQuestion;
+        updatedBooks?: BibleBook[];
+      }>(`/api/admin/corrections/${report.report_id}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          question_text: nextQuestion,
+          answer_text: nextAnswer,
+          admin_note: corrNotes[report.report_id] || '',
+        }),
+      });
+      await fsSaveQuestionCorrection(res.report);
+      if (action === 'apply' && res.updatedQuestion) {
+        await fsSaveQuestion(res.updatedQuestion, res.updatedBooks || []);
+      }
+      setCloudStatus('connected');
+      setLastCloudSyncAt(new Date().toLocaleTimeString());
+      notify(
+        action === 'apply'
+          ? `Applied fix to ${report.category} #${report.question_number} (${report.book_id}) & synced to Cloud DB.`
+          : 'Correction report dismissed & synced to Cloud DB.'
+      );
+      await Promise.all([loadCorrections(), loadOverview()]);
+      if (action === 'apply') onDataChanged();
+    } catch (err) {
+      notifyErr(err);
+    } finally {
+      setCorrBusyId(null);
+    }
+  };
+
+  const handleDeleteCorrection = async (reportId: string) => {
+    if (corrBusyId) return;
+    setCorrBusyId(reportId);
+    try {
+      await apiRequest<{ ok: boolean }>(`/api/admin/corrections/${reportId}`, {
+        method: 'DELETE',
+      });
+      await fsDeleteQuestionCorrection(reportId);
+      setCloudStatus('connected');
+      setLastCloudSyncAt(new Date().toLocaleTimeString());
+      notify('Deleted correction report.');
+      await Promise.all([loadCorrections(), loadOverview()]);
+    } catch (err) {
+      notifyErr(err);
+    } finally {
+      setCorrBusyId(null);
+    }
+  };
+
   const handleIllustrationFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1123,6 +1233,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: <Activity className="w-4 h-4" /> },
     { id: 'questions', label: 'VIQ, DQ & HBQ Questions', shortLabel: 'Questions', icon: <Layers className="w-4 h-4" /> },
     { id: 'requests', label: 'Question Requests', shortLabel: 'Requests', icon: <MessageSquare className="w-4 h-4" /> },
+    { id: 'corrections', label: 'Wrong Q / Ans Reports', shortLabel: 'Reports', icon: <Flag className="w-4 h-4" /> },
     { id: 'books', label: 'Manage 66 Books', shortLabel: '66 Books', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'illustrations', label: 'Illustrations', shortLabel: 'Artwork', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'import_export', label: 'Import & Export', shortLabel: 'Import/Export', icon: <FileSpreadsheet className="w-4 h-4" /> },
@@ -1376,8 +1487,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   { label: 'HBQ Questions', val: overviewStats.hbq_total ?? 0 },
                   { label: 'Published', val: overviewStats.published_questions ?? 0 },
                   { label: 'Drafts', val: overviewStats.draft_questions ?? 0 },
-                  { label: 'Book Unlocks', val: overviewStats.total_book_unlocks ?? 0 },
                   { label: 'Pending Requests', val: overviewStats.pending_requests ?? 0 },
+                  { label: 'Wrong Q / Ans Reports', val: overviewStats.pending_corrections ?? 0 },
                 ].map((stat) => (
                   <div
                     key={stat.label}
@@ -1995,6 +2106,250 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 3B. WRONG QUESTION / WRONG ANSWER REPORTS QUEUE */}
+          {module === 'corrections' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-xl font-bold text-stone-900 dark:text-slate-100">
+                    User Reports (Wrong Ans ? / Wrong Question)
+                  </h1>
+                  <p className="text-xs text-stone-500 dark:text-slate-400">
+                    Review reader-submitted corrections, edit if needed, and apply fixes directly to the live question database.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['Pending', 'Applied', 'Dismissed', 'ALL'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setCorrFilter(st)}
+                      className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                        corrFilter === st
+                          ? 'bg-amber-700 text-white border-amber-700'
+                          : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-800 text-stone-600 dark:text-slate-300 hover:bg-stone-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {st === 'ALL' ? 'All' : st}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => void loadCorrections()}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 text-xs font-semibold text-stone-700 dark:text-slate-200 hover:bg-stone-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const visibleReports = corrections.filter((c) =>
+                  corrFilter === 'ALL' ? true : c.status === corrFilter
+                );
+                if (visibleReports.length === 0) {
+                  return (
+                    <div className="p-8 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 text-sm text-stone-500">
+                      No {corrFilter === 'ALL' ? '' : `${corrFilter.toLowerCase()} `}wrong answer or wrong question reports yet.
+                    </div>
+                  );
+                }
+                return (
+                  <div className="space-y-3">
+                    {visibleReports.map((rep) => {
+                      const book = bookMap.get(rep.book_id);
+                      const isBusy = corrBusyId === rep.report_id;
+                      const draftQ =
+                        corrEditQ[rep.report_id] ??
+                        rep.suggested_question ??
+                        rep.original_question;
+                      const draftA =
+                        corrEditA[rep.report_id] ??
+                        rep.suggested_answer ??
+                        rep.original_answer;
+                      return (
+                        <div
+                          key={rep.report_id}
+                          className="p-4 sm:p-5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 dark:text-slate-400">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded-md font-semibold ${
+                                  rep.issue_type === 'wrong_answer'
+                                    ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                }`}
+                              >
+                                {rep.issue_type === 'wrong_answer' ? 'Wrong Ans ?' : 'Wrong Question'}
+                              </span>
+                              <span>
+                                From <strong className="text-stone-800 dark:text-slate-200">{rep.reporter_name}</strong> ·{' '}
+                                {book?.english_name || rep.book_id} ·{' '}
+                                <strong className="text-stone-900 dark:text-slate-100">
+                                  {rep.category} #{rep.question_number}
+                                </strong>
+                                {rep.chapter_ref ? ` · ${rep.chapter_ref}` : ''}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-mono-tabular">
+                                {new Date(rep.created_at).toLocaleString()}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md font-semibold ${
+                                  rep.status === 'Applied'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : rep.status === 'Dismissed'
+                                    ? 'bg-stone-200 text-stone-700 dark:bg-slate-800 dark:text-slate-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                }`}
+                              >
+                                {rep.status}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            <div className="p-3 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 space-y-1.5 font-nepali">
+                              <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                                Current DB Entry
+                              </div>
+                              <p className="font-semibold text-stone-900 dark:text-slate-100">
+                                Q: {rep.original_question}
+                              </p>
+                              <p className="text-stone-600 dark:text-slate-300">
+                                A: {rep.original_answer}
+                              </p>
+                            </div>
+
+                            <div className="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 space-y-1.5 font-nepali">
+                              <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                                Reader Suggestion
+                              </div>
+                              {rep.suggested_question ? (
+                                <p className="font-semibold text-stone-900 dark:text-slate-100">
+                                  Q: {rep.suggested_question}
+                                </p>
+                              ) : (
+                                <p className="text-stone-500 italic font-sans">
+                                  Question unchanged
+                                </p>
+                              )}
+                              {rep.suggested_answer ? (
+                                <p className="text-emerald-900 dark:text-emerald-200 font-medium">
+                                  A: {rep.suggested_answer}
+                                </p>
+                              ) : (
+                                <p className="text-stone-500 italic font-sans">
+                                  Answer unchanged
+                                </p>
+                              )}
+                              {rep.user_note && (
+                                <p className="text-[11px] text-stone-600 dark:text-slate-300 pt-1 border-t border-emerald-200/70 dark:border-emerald-900/40">
+                                  Note: {rep.user_note}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {rep.status === 'Pending' ? (
+                            <div className="pt-2 border-t border-stone-100 dark:border-slate-800 space-y-2.5">
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-stone-500 mb-1">
+                                    Final Question Text to Apply
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={draftQ}
+                                    onChange={(e) =>
+                                      setCorrEditQ((prev) => ({
+                                        ...prev,
+                                        [rep.report_id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-stone-500 mb-1">
+                                    Final Answer Text to Apply
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={draftA}
+                                    onChange={(e) =>
+                                      setCorrEditA((prev) => ({
+                                        ...prev,
+                                        [rep.report_id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full px-3 py-1.5 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs font-nepali"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={corrNotes[rep.report_id] || ''}
+                                  onChange={(e) =>
+                                    setCorrNotes((prev) => ({
+                                      ...prev,
+                                      [rep.report_id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="Optional admin note..."
+                                  className="flex-1 min-h-[38px] px-3 py-1 rounded-lg bg-stone-50 dark:bg-slate-950 border border-stone-200 dark:border-slate-800 text-xs"
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleResolveCorrection(rep, 'apply')}
+                                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Apply Fix &amp; Publish</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleResolveCorrection(rep, 'dismiss')}
+                                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-stone-200 hover:bg-stone-300 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-stone-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>Dismiss</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="pt-2 border-t border-stone-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-stone-500">
+                              <span>
+                                {rep.admin_note ? `Admin note: ${rep.admin_note}` : `Reviewed ${rep.reviewed_at ? new Date(rep.reviewed_at).toLocaleString() : ''}`}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDeleteCorrection(rep.report_id)}
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 text-xs font-semibold"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
 

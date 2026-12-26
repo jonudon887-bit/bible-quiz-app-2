@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Loader2, Search } from 'lucide-react';
-import type { BibleBook, QuestionCategory, QuizQuestion } from '../types.ts';
+import { BookOpen, Flag, HelpCircle, Loader2, Search } from 'lucide-react';
+import type {
+  BibleBook,
+  CorrectionIssueType,
+  QuestionCategory,
+  QuizQuestion,
+} from '../types.ts';
 import { apiRequest } from '../utils/api.ts';
+import { QuestionCorrectionModal } from './QuestionCorrectionModal.tsx';
 
 interface SearchViewProps {
   books: BibleBook[];
@@ -24,6 +30,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [viqResults, setViqResults] = useState<QuizQuestion[]>([]);
   const [dqResults, setDqResults] = useState<QuizQuestion[]>([]);
   const [hbqResults, setHbqResults] = useState<QuizQuestion[]>([]);
+  const [correctionTarget, setCorrectionTarget] = useState<{
+    question: QuizQuestion;
+    issueType: CorrectionIssueType;
+  } | null>(null);
 
   const bookMap = new Map(books.map((b) => [b.book_id, b]));
 
@@ -232,6 +242,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       >
                         {q.answer_text}
                       </p>
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-stone-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_answer' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/30 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1"
+                        >
+                          <Flag className="w-3 h-3" />
+                          <span>Wrong Ans ?</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_question' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          <span>Wrong Question</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -289,6 +321,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       >
                         {q.answer_text}
                       </p>
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-stone-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_answer' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/30 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1"
+                        >
+                          <Flag className="w-3 h-3" />
+                          <span>Wrong Ans ?</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_question' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          <span>Wrong Question</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -349,6 +403,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       >
                         {q.answer_text}
                       </p>
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-stone-100 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_answer' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/30 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 inline-flex items-center gap-1"
+                        >
+                          <Flag className="w-3 h-3" />
+                          <span>Wrong Ans ?</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionTarget({ question: q, issueType: 'wrong_question' })
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          <span>Wrong Question</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -357,6 +433,21 @@ export const SearchView: React.FC<SearchViewProps> = ({
           </section>
         )}
       </div>
+
+      <QuestionCorrectionModal
+        question={correctionTarget?.question || null}
+        initialIssueType={correctionTarget?.issueType || 'wrong_answer'}
+        bookLabel={
+          correctionTarget?.question.book_id === 'whole_bible'
+            ? 'सम्पूर्ण बाइबल (Whole Bible)'
+            : correctionTarget
+            ? `${bookMap.get(correctionTarget.question.book_id)?.nepali_name || correctionTarget.question.book_id} (${
+                bookMap.get(correctionTarget.question.book_id)?.english_name || ''
+              })`
+            : undefined
+        }
+        onClose={() => setCorrectionTarget(null)}
+      />
     </div>
   );
 };

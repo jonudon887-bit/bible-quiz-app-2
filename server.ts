@@ -44,6 +44,7 @@ import type {
   ImportReport,
   PublicationStatus,
   QuestionCategory,
+  QuestionCorrectionReport,
   QuizQuestion,
 } from './src/types.ts';
 
@@ -676,6 +677,11 @@ async function startServer() {
       changed = true;
     }
 
+    if (Array.isArray(payload.corrections)) {
+      state.corrections = payload.corrections;
+      changed = true;
+    }
+
     if (payload.app_settings && typeof payload.app_settings === 'object') {
       const envRaw = (process.env.ADMIN_DASHBOARD_ENABLED || '').trim().toLowerCase();
       const hasEnvOverride = envRaw === 'true' || envRaw === '1' || envRaw === 'on' || envRaw === 'false' || envRaw === '0' || envRaw === 'off';
@@ -844,6 +850,67 @@ async function startServer() {
     return res.status(201).json({
       request: requestItem,
       message: `Your ${category} question request has been submitted for administrator review.`,
+    });
+  });
+
+  // Public Wrong Answer / Wrong Question Correction Reports
+  app.post('/api/corrections', (req: Request, res: Response) => {
+    const subjectId = getSubjectId(req);
+    const questionId = normalizeText(req.body?.question_id);
+    const issueTypeRaw = normalizeText(req.body?.issue_type);
+    const issueType =
+      issueTypeRaw === 'wrong_question'
+        ? 'wrong_question'
+        : issueTypeRaw === 'wrong_answer'
+        ? 'wrong_answer'
+        : null;
+    const suggestedQuestion = normalizeText(req.body?.suggested_question).slice(0, 2000);
+    const suggestedAnswer = normalizeText(req.body?.suggested_answer).slice(0, 5000);
+    const userNote = normalizeText(req.body?.user_note).slice(0, 1000);
+    const reporterName = normalizeText(req.body?.reporter_name).slice(0, 100) || 'Bible Reader';
+
+    if (!questionId || !issueType) {
+      return res.status(400).json({ error: 'Question ID and issue type are required.' });
+    }
+
+    const state = db.getState();
+    const question = state.questions.find((q) => q.question_id === questionId);
+    if (!question) {
+      return res.status(404).json({ error: 'Question not found.' });
+    }
+
+    if (issueType === 'wrong_answer' && suggestedAnswer.length < 1) {
+      return res.status(400).json({ error: 'Please enter the correct answer you know.' });
+    }
+    if (issueType === 'wrong_question' && suggestedQuestion.length < 3 && suggestedAnswer.length < 1) {
+      return res.status(400).json({ error: 'Please enter the corrected question or answer.' });
+    }
+
+    const report: QuestionCorrectionReport = {
+      report_id: `rep_${crypto.randomUUID().slice(0, 10)}`,
+      question_id: question.question_id,
+      book_id: question.book_id,
+      category: question.category,
+      question_number: question.question_number,
+      chapter_ref: question.chapter_ref || undefined,
+      issue_type: issueType,
+      original_question: question.question_text,
+      original_answer: question.answer_text,
+      suggested_question: suggestedQuestion || undefined,
+      suggested_answer: suggestedAnswer || undefined,
+      user_note: userNote || undefined,
+      reporter_name: reporterName,
+      user_id: subjectId,
+      status: 'Pending',
+      created_at: new Date().toISOString(),
+    };
+
+    state.corrections.unshift(report);
+    db.save();
+
+    return res.status(201).json({
+      report,
+      message: 'धन्यवाद! तपाईंको सुझाव सफलतापूर्वक एडमिन समीक्षाको लागि पठाइयो।',
     });
   });
 
@@ -1353,6 +1420,7 @@ Return STRICT JSON format:
       questions: state.questions,
       illustrations: state.illustrations,
       requests: state.requests,
+      corrections: state.corrections,
       ad_settings: state.ad_settings,
       app_settings: {
         ...state.app_settings,
@@ -1380,6 +1448,7 @@ Return STRICT JSON format:
         draft_questions: draftCount,
         total_book_unlocks: state.unlocks.length,
         pending_requests: state.requests.filter((r) => r.status === 'Pending').length,
+        pending_corrections: state.corrections.filter((c) => c.status === 'Pending').length,
         total_illustrations: state.illustrations.length,
       },
       recent_activity: state.activity_logs.slice(0, 15),
@@ -2087,6 +2156,121 @@ Return STRICT JSON format:
     });
   });
 
+  // Wrong Question / Wrong Answer Correction Reports Queue
+  app.get('/api/admin/corrections', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
+    const corrections = db
+      .getState()
+      .corrections.slice()
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return res.json({ corrections });
+  });
+
+  app.post('/api/admin/corrections/sync', requireAdminDashboardEnabled, (req: Request, res: Response) => {
+    const incoming = Array.isArray(req.body?.corrections)
+      ? (req.body.corrections as QuestionCorrectionReport[])
+      : [];
+    const state = db.getState();
+    const map = new Map<string, QuestionCorrectionReport>();
+    for (const c of state.corrections) {
+      map.set(c.report_id, c);
+    }
+    let changed = false;
+    for (const item of incoming) {
+      if (!item || typeof item.report_id !== 'string') continue;
+      const existing = map.get(item.report_id);
+      if (!existing) {
+        map.set(item.report_id, item);
+        changed = true;
+      } else if (existing.status === 'Pending' && item.status !== 'Pending') {
+        map.set(item.report_id, item);
+        changed = true;
+      }
+    }
+    if (changed) {
+      state.corrections = Array.from(map.values()).sort((a, b) =>
+        b.created_at.localeCompare(a.created_at)
+      );
+      db.save();
+    }
+    return res.json({
+      corrections: state.corrections.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    });
+  });
+
+  app.post('/api/admin/corrections/:reportId/resolve', requireAdminDashboardEnabled, (req: Request, res: Response) => {
+    const { reportId } = req.params;
+    const action = normalizeText(req.body?.action).toLowerCase();
+    const adminNote = normalizeText(req.body?.admin_note).slice(0, 1000);
+    const editedQuestion = normalizeText(req.body?.question_text).slice(0, 2000);
+    const editedAnswer = normalizeText(req.body?.answer_text).slice(0, 5000);
+
+    if (action !== 'apply' && action !== 'dismiss') {
+      return res.status(400).json({ error: 'Action must be apply or dismiss.' });
+    }
+
+    const state = db.getState();
+    const report = state.corrections.find((c) => c.report_id === reportId);
+    if (!report) return res.status(404).json({ error: 'Correction report not found.' });
+
+    const now = new Date().toISOString();
+    let updatedQuestion: QuizQuestion | undefined;
+    let updatedBooks: typeof state.books = [];
+
+    if (action === 'apply') {
+      const targetQ = state.questions.find((q) => q.question_id === report.question_id);
+      if (!targetQ) {
+        return res.status(404).json({ error: 'Target question no longer exists in database.' });
+      }
+      const nextQText = editedQuestion || report.suggested_question || targetQ.question_text;
+      const nextAText = editedAnswer || report.suggested_answer || targetQ.answer_text;
+      if (!nextQText.trim() || !nextAText.trim()) {
+        return res.status(400).json({ error: 'Question and answer text cannot be empty.' });
+      }
+      targetQ.question_text = nextQText.trim();
+      targetQ.answer_text = nextAText.trim();
+      targetQ.updated_at = now;
+      bumpBookVersion(targetQ.book_id);
+      updatedQuestion = targetQ;
+      const affectedBook = state.books.find((b) => b.book_id === targetQ.book_id);
+      if (affectedBook) updatedBooks = [affectedBook];
+
+      report.status = 'Applied';
+      report.admin_note = adminNote || undefined;
+      report.reviewed_at = now;
+      db.logActivity(
+        'APPLY_CORRECTION_REPORT',
+        report.report_id,
+        `Applied ${report.issue_type} correction to ${targetQ.category} #${targetQ.question_number} (${targetQ.book_id})`
+      );
+    } else {
+      report.status = 'Dismissed';
+      report.admin_note = adminNote || undefined;
+      report.reviewed_at = now;
+      db.logActivity(
+        'DISMISS_CORRECTION_REPORT',
+        report.report_id,
+        `Dismissed ${report.issue_type} report on ${report.book_id} ${report.category} #${report.question_number}`
+      );
+    }
+
+    db.save();
+    return res.json({
+      report,
+      updatedQuestion,
+      updatedBooks,
+    });
+  });
+
+  app.delete('/api/admin/corrections/:reportId', requireAdminDashboardEnabled, (req: Request, res: Response) => {
+    const { reportId } = req.params;
+    const state = db.getState();
+    const exists = state.corrections.some((c) => c.report_id === reportId);
+    if (!exists) return res.status(404).json({ error: 'Correction report not found.' });
+    state.corrections = state.corrections.filter((c) => c.report_id !== reportId);
+    db.save();
+    return res.json({ ok: true, report_id: reportId });
+  });
+
   // Bible Illustrations & Image Upload Management
   app.get('/api/admin/illustrations', requireAdminDashboardEnabled, (_req: Request, res: Response) => {
     return res.json({ illustrations: db.getState().illustrations });
@@ -2294,6 +2478,7 @@ Return STRICT JSON format:
       questions: state.questions,
       illustrations: state.illustrations,
       requests: state.requests,
+      corrections: state.corrections,
       ad_settings: state.ad_settings,
       app_settings: state.app_settings,
     };
@@ -2329,6 +2514,7 @@ Return STRICT JSON format:
       current.illustrations = snapshot.illustrations;
     }
     if (Array.isArray(snapshot.requests)) current.requests = snapshot.requests;
+    if (Array.isArray(snapshot.corrections)) current.corrections = snapshot.corrections;
     if (snapshot.ad_settings) current.ad_settings = { ...current.ad_settings, ...snapshot.ad_settings };
     if (snapshot.app_settings) current.app_settings = { ...current.app_settings, ...snapshot.app_settings };
     db.replaceState(current);
